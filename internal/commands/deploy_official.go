@@ -49,6 +49,29 @@ func runPipelineDevDeploy(c *cli.Ctx, m *descriptor.Model, l *official.Layout, e
 		timeout = d
 	}
 
+	// A namespace with no fabric (a first deploy, or one after `axon down` or a deleted namespace): the classic deploy lays it first
+	// (namespace, Postgres and the databases, Traefik, Keycloak, Temporal, tracing, post_fabric hooks), then the official renderer deploys
+	// the apps onto it as on every other run. The renderer alone never deploys a dev fabric.
+	if missing, err := deploy.FabricMissing(ctx, e.Namespace); err != nil {
+		return err
+	} else if missing {
+		o, err := deployOptions(c, c.Verb.Name, e.Name)
+		if err != nil {
+			return err
+		}
+		o.Context, o.Build, o.Rebuild, o.Apps = ctx, false, false, nil
+		s, err := openSession(m, o)
+		if err != nil {
+			return err
+		}
+		if err := s.Bootstrap(); err != nil {
+			return fmt.Errorf("bootstrap the fabric: %w", err)
+		}
+		if dry {
+			ui.Note("dry run: the apps' plan below assumes the fabric the bootstrap would lay")
+		}
+	}
+
 	var local map[string]string
 	if c.Bool("build") {
 		lock, err := l.Lock()
