@@ -287,6 +287,9 @@ func devRuntime(ctx, ns string, in *official.RenderInput, desc *official.Descrip
 				in.Images[name] = img
 			}
 		}
+		if in.Images[name] == "" { // not running yet (a fresh namespace): the image the descriptor pins for the product
+			in.Images[name] = productImage(desc, name)
+		}
 		isProject := false
 		for _, a := range desc.App {
 			if a.Name == name && a.Kind == "project" {
@@ -322,6 +325,16 @@ func devRuntime(ctx, ns string, in *official.RenderInput, desc *official.Descrip
 			in.Exclude[a.Name] = "its project's apps stay on their current layout"
 		}
 	}
+}
+
+// productImage is the image a [product.*] table pins for the app name ("" when none does).
+func productImage(desc *official.Descriptor, name string) string {
+	for _, p := range desc.Product {
+		if p.App == name {
+			return p.Image
+		}
+	}
+	return ""
 }
 
 // projectOf is the project a member belongs to: its name without the last

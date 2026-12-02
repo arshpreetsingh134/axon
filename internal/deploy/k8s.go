@@ -104,6 +104,12 @@ func docName(d any) (kind, name string) {
 	return
 }
 
+// isFabric says whether a generated document belongs to the fabric (or its RBAC) rather than to an app.
+func isFabric(d any) bool {
+	c := component(d)
+	return c == "fabric" || c == "rbac"
+}
+
 func component(d any) string {
 	m := d.(*y.M)
 	if l, ok := m.Get("metadata").(*y.M).Get("labels").(*y.M); ok {
@@ -155,7 +161,12 @@ func (s *Session) liveServices() (map[string]string, error) {
 	return out, nil
 }
 
-func (s *Session) upK8s() error {
+func (s *Session) upK8s() error { return s.upK8sPhases(false) }
+
+// upK8sPhases is the Kubernetes deploy. fabricOnly stops after the fabric (its Services, Postgres and the databases, the fabric
+// workloads, Keycloak's provisioning and the post_fabric hooks): the apps' Services and workloads are not applied and IAM is not seeded.
+// Bootstrap uses it to lay the fabric under a pipeline-released dev namespace, whose apps the official renderer deploys.
+func (s *Session) upK8sPhases(fabricOnly bool) error {
 	ns := y.New("apiVersion", "v1", "kind", "Namespace", "metadata", y.New("name", s.Namespace,
 		"labels", y.New("app.kubernetes.io/managed-by", "axon", "axon.dev/cluster", descriptor.Slug(s.M.C.Name))))
 	in, k := s.k8sInput(map[string]string{})
@@ -189,6 +200,9 @@ func (s *Session) upK8s() error {
 	}
 	var svcDocs []any
 	for _, sv := range svcs {
+		if fabricOnly && !isFabric(sv.Doc) {
+			continue
+		}
 		if ip, ok := live[sv.Name]; ok && (ip == "None") != sv.Headless {
 			ui.Sub("recreating service %s (clusterIP mode changed)", sv.Name)
 			if _, err := s.kubectl("", "delete", "svc", sv.Name, "--wait=true"); err != nil {
@@ -212,10 +226,9 @@ func (s *Session) upK8s() error {
 	_ = s.writeManifest("workloads", docs)
 	var fabric, apps []any
 	for _, d := range docs {
-		switch component(d) {
-		case "fabric", "rbac":
+		if isFabric(d) {
 			fabric = append(fabric, d)
-		default:
+		} else {
 			apps = append(apps, d)
 		}
 	}
@@ -250,6 +263,9 @@ func (s *Session) upK8s() error {
 	}
 	if err := s.runHooks("post_fabric"); err != nil {
 		return err
+	}
+	if fabricOnly {
+		return nil
 	}
 	ui.Step("apps")
 	if len(s.O.Apps) > 0 {
