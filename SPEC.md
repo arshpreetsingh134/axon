@@ -946,7 +946,11 @@ by `axon up` from the same pins. It renders with the official rules, with these 
 (observed against a namespace deployed by the reference tool):
 
 - The release is `local`. Images are the members' pins and each worker's Dockerfile `FROM` pin.
-  Platform images, which the repository doesn't pin, are read from the live Deployments.
+  Platform images, which the repository doesn't pin, are read from the live Deployments; a platform
+  product that is not running yet takes the image its `[product.*]` table pins.
+- The app-core members are the switcher's apps, then every other `[[app]]` with a host that is not a
+  worker project. The switcher decides only the list each member shows (`MYCEL_HOST_APPS`), not which
+  apps run.
 - URLs use `http://<host>.<domain>:<front door port>` (the `[fabric.traefik] http` port) instead of
   `https://<host>.<domain>`.
 - Postgres is the local container, reached at `host.docker.internal:<[fabric.postgres] port>` as
@@ -957,6 +961,10 @@ by `axon up` from the same pins. It renders with the official rules, with these 
   own registry login.
 - Ingresses use the `web` entrypoint only. Host aliases point at the `traefik` Service.
 - No fabric, databases, NetworkPolicies or singletons are rendered: the local bring-up owns them.
+  When the namespace has no fabric yet (no `traefik` Service: a first deploy, or one after
+  `axon down` or a deleted namespace), the deploy lays it first with the classic deploy's fabric
+  phase (namespace, Secrets, Postgres and the databases, the fabric's Services and workloads,
+  Keycloak's provisioning and the `post_fabric` hooks; no apps, no IAM seed), then renders the apps.
 - `environments/dev.overrides.toml` `[app_env.<app>]` values are applied last, for apps and workers.
 - A member without its proof-key secret, which the reference tool's deploy creates, is left as it
   is, along with the members of its project. The IAM configuration still declares their teams, and
