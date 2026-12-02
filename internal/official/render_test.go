@@ -404,3 +404,61 @@ func TestRenderWorkersMountsTheServiceKey(t *testing.T) {
 		t.Fatalf("items %v", items)
 	}
 }
+
+// An app the switcher does not list still runs: RenderAppCore renders every [[app]] with a host that is not a worker project, and the
+// switcher only decides the list each member shows (MYCEL_HOST_APPS).
+func TestRenderAppCoreRendersAppsOutsideTheSwitcher(t *testing.T) {
+	desc := renderDescriptor + `
+[[app]]
+name = "example.ledger.app"
+host = "ledger"
+
+[[app]]
+name = "example.jobs.wfc"
+kind = "project"
+`
+	p := filepath.Join(t.TempDir(), "mycelfile")
+	if err := os.WriteFile(p, []byte(desc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d, err := LoadDescriptor(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := renderFixture(t)
+	in.Desc = d
+	in.Images["example.ledger.app"] = "reg/ledger@sha256:4"
+	in.Images["example.jobs.wfc"] = "reg/jobs@sha256:5"
+	objs, _, skipped := RenderAppCore(in)
+	if len(skipped) != 0 {
+		t.Fatalf("skipped %v", skipped)
+	}
+	m := byKey(objs)
+	dep, ok := m["Deployment/app-example-ledger-app"]
+	if !ok {
+		t.Fatalf("the app outside the switcher is not rendered: %v", keysOf(m))
+	}
+	if _, ok := m["Deployment/app-example-jobs-wfc"]; ok {
+		t.Fatal("a worker project is not an app-core member")
+	}
+	env := dep["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)["env"].([]any)
+	for _, e := range env {
+		em := e.(map[string]any)
+		if em["name"] == "MYCEL_HOST_APPS" {
+			v, _ := em["value"].(string)
+			if strings.Contains(v, "example.ledger.app") || !strings.Contains(v, "example.shop.app") {
+				t.Fatalf("MYCEL_HOST_APPS is the switcher's list only: %s", v)
+			}
+			return
+		}
+	}
+	t.Fatal("no MYCEL_HOST_APPS")
+}
+
+func keysOf(m map[string]Object) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}

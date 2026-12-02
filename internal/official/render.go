@@ -84,8 +84,9 @@ type Descriptor struct {
 		App []SwitcherApp `toml:"app"`
 	} `toml:"switcher"`
 	Product map[string]struct {
-		Host string `toml:"host"`
-		App  string `toml:"app"`
+		Host  string `toml:"host"`
+		App   string `toml:"app"`
+		Image string `toml:"image"`
 	} `toml:"product"`
 	Fabric map[string]any `toml:"fabric"`
 
@@ -198,6 +199,24 @@ func short16(s string) string {
 // materialization (SPEC.md Appendix C, observed).
 var platformTokens = map[string]string{"iam": "mycel_iam", "wfm": "workflow_manager", "kpi": "kpi"}
 
+// appCoreMembers lists the app-core members in render order: the switcher's apps, then every other [[app]] that has a host and is not a
+// worker project. The switcher is the menu, not the set of apps: a cluster may run apps it does not list.
+func appCoreMembers(d *Descriptor) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, a := range d.Switcher.App {
+		if !seen[a.App] {
+			out, seen[a.App] = append(out, a.App), true
+		}
+	}
+	for _, a := range d.App {
+		if a.Host != "" && a.Kind != "project" && !seen[a.Name] {
+			out, seen[a.Name] = append(out, a.Name), true
+		}
+	}
+	return out
+}
+
 // appEntry finds a descriptor [[app]] by name.
 func (d *Descriptor) appEntry(name string) (host, db, kind string, env map[string]string, ok bool) {
 	for _, a := range d.App {
@@ -252,9 +271,13 @@ func titleWords(name string) string {
 
 var exactRef = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$`)
 
-// RenderAppCore renders the per-member objects of every app-core member (the
-// apps of the switcher): ServiceAccount, Service, Ingress, delegation-targets
-// ConfigMap and Deployment. Members it cannot render are reported in skipped.
+// RenderAppCore renders the per-member objects of every app-core member: the
+// apps of the switcher, then every other [[app]] with a host that is not a
+// worker project (an app the switcher does not list still runs: claims,
+// middleware, quote, rating, the portal ...): ServiceAccount, Service, Ingress,
+// delegation-targets ConfigMap and Deployment. The switcher only decides the
+// list each member shows (MYCEL_HOST_APPS). Members it cannot render are
+// reported in skipped.
 //
 // shadow holds Deployments rendered only as inputs to the NetworkPolicies (their
 // environment); they are not emitted until they render completely.
@@ -277,8 +300,7 @@ func RenderAppCore(in *RenderInput) (objs, shadow []Object, skipped []string) {
 		return map[string]any{"annotations": map[string]any{}, "name": name, "namespace": in.Namespace}
 	}
 
-	for _, a := range apps {
-		name := a.App
+	for _, name := range appCoreMembers(in.Desc) {
 		host, db, kind, denv, ok := in.Desc.appEntry(name)
 		if why, ex := in.Exclude[name]; ex {
 			skipped = append(skipped, name+" (left as it is: "+why+")")
