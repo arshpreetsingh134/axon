@@ -107,7 +107,8 @@ func (s *Session) resolveSecrets(readCluster func(key string) string) error {
 		}
 	}
 	c := s.M.C
-	if _, ok := s.Secrets["POSTGRES_PASSWORD"]; !ok {
+	// a generated value left empty (a name copied from the cluster's .env.example) counts as unset
+	if s.Secrets["POSTGRES_PASSWORD"] == "" {
 		if s.M.L.Runtime() == "mycel" {
 			s.Secrets["POSTGRES_PASSWORD"] = "mycel" // what existing mycel volumes were initialized with
 			s.pgPassDefaulted = true
@@ -115,7 +116,7 @@ func (s *Session) resolveSecrets(readCluster func(key string) string) error {
 			persist("POSTGRES_PASSWORD", RandomSecret(24), "no default database credentials")
 		}
 	}
-	if _, ok := s.Secrets["KEYCLOAK_ADMIN_PASSWORD"]; !ok {
+	if s.Secrets["KEYCLOAK_ADMIN_PASSWORD"] == "" {
 		s.Secrets["KEYCLOAK_ADMIN_PASSWORD"] = "admin"
 	}
 	if kc := c.Fabric.Keycloak; kc != nil {
@@ -135,7 +136,7 @@ func (s *Session) resolveSecrets(readCluster func(key string) string) error {
 	if c.Fabric.Clickhouse != nil {
 		for _, role := range []string{"WRITER", "READER"} {
 			k := strings.ToUpper(s.M.L.Runtime()) + "_CLICKHOUSE_" + role + "_PASSWORD"
-			if _, ok := s.Secrets[k]; !ok {
+			if s.Secrets[k] == "" {
 				persist(k, RandomSecret(24), "clickhouse credential")
 			}
 		}

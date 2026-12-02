@@ -59,7 +59,8 @@ func appEnvRefs(objs []official.Object) []string {
 // ensureAppEnvRefs makes every key the rendered workloads read from mycel-app-env exist before they roll out (SPEC.md
 // Appendix C.11): a key missing from the Secret is copied from the developer's values (the tool's secret store, then
 // <infra>/.env, then the process environment; an empty value counts as set), and a key whose value there differs from
-// the Secret's is updated, so an edit to .env reaches the next deploy. Keys only the Secret holds (such as generated
+// the Secret's is updated, so an edit to .env reaches the next deploy, except that an empty value never replaces one the
+// Secret holds. Keys only the Secret holds (such as generated
 // client keys) stay as they are. Anything still missing stops the deploy before it changes a workload. Values are never
 // printed.
 func ensureAppEnvRefs(objs []official.Object, m *descriptor.Model, envName, ctx, ns string, dry bool) error {
@@ -115,6 +116,9 @@ func ensureAppEnvRefs(objs []official.Object, m *descriptor.Model, envName, ctx,
 		enc := base64.StdEncoding.EncodeToString([]byte(v))
 		if inSecret && enc == cur {
 			continue
+		}
+		if inSecret && v == "" && cur != "" {
+			continue // an empty developer value (a name copied from .env.example) never replaces a value the cluster holds, such as a generated key
 		}
 		data[k] = enc
 		if dry {

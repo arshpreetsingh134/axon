@@ -49,6 +49,11 @@ func runPipelineDevDeploy(c *cli.Ctx, m *descriptor.Model, l *official.Layout, e
 		timeout = d
 	}
 
+	// The developer's secrets, checked against the cluster's .env.example before anything changes (SPEC.md Appendix C.18).
+	if err := checkEnvExample(m, e.Name, ctx, dry); err != nil {
+		return err
+	}
+
 	// A namespace with no fabric (a first deploy, or one after `axon down` or a deleted namespace): the classic deploy lays it first
 	// (namespace, Postgres and the databases, Traefik, Keycloak, Temporal, tracing, post_fabric hooks), then the official renderer deploys
 	// the apps onto it as on every other run. The renderer alone never deploys a dev fabric.
@@ -131,6 +136,20 @@ func runPipelineDevDeploy(c *cli.Ctx, m *descriptor.Model, l *official.Layout, e
 	if ov, err := envcfg.LoadOverrides(m.Dir, e.Name); err == nil {
 		overrides = ov.AppEnv
 	}
+	// The local Helix (SPEC.md Appendix C.17): running the pinned bundle before any app that calls it starts.
+	helix, err := ensureLocalHelix(m, desc, e.Name, ctx, e.Namespace, dry)
+	if err != nil {
+		return err
+	}
+	hookVars := deploy.HookVars{Env: e.Name, Target: "k8s", Namespace: e.Namespace, KubeContext: ctx, Extra: helix.hookVars()}
+
+	// App-core runtime Secrets (SPEC.md Appendix C.16): the hosts' proof keys and the IAM's signing and provider secrets.
+	if _, err := ensureHostKeys(desc, ctx, e.Namespace, dry); err != nil {
+		return err
+	}
+	if err := ensureIAMSecrets(m, desc, e.Name, ctx, e.Namespace, dry); err != nil {
+		return err
+	}
 	ids := devIdentities(desc, overrides)
 	if _, err := ensureKeySecrets(ids, ctx, e.Namespace, dry); err != nil {
 		return err
@@ -153,6 +172,9 @@ func runPipelineDevDeploy(c *cli.Ctx, m *descriptor.Model, l *official.Layout, e
 	}
 	if r.dev {
 		if err := ensureAppEnvRefs(r.objs, m, e.Name, ctx, e.Namespace, dry); err != nil {
+			return err
+		}
+		if err := ensureDevRedirects(m, desc, e.Name, ctx, r.keycloak, r.origins, dry); err != nil {
 			return err
 		}
 	}
@@ -216,7 +238,7 @@ func runPipelineDevDeploy(c *cli.Ctx, m *descriptor.Model, l *official.Layout, e
 			ui.Sub("would register workflow client %s in %s and grant it workflow.call on %d site(s)", id.ClientID, r.iamOrigin, len(id.Sites))
 		}
 		ui.OK("dry run: the API server accepted %d object(s); nothing was changed", len(apply))
-		return deploy.RunStage(m, deploy.HookVars{Env: e.Name, Target: "k8s", Namespace: e.Namespace, KubeContext: ctx}, "post_deploy", true)
+		return deploy.RunStage(m, hookVars, "post_deploy", true)
 	}
 
 	var rolled []string
@@ -279,7 +301,7 @@ func runPipelineDevDeploy(c *cli.Ctx, m *descriptor.Model, l *official.Layout, e
 	}
 
 	if !c.Bool("no-hooks") {
-		if err := deploy.RunStage(m, deploy.HookVars{Env: e.Name, Target: "k8s", Namespace: e.Namespace, KubeContext: ctx}, "post_deploy", false); err != nil {
+		if err := deploy.RunStage(m, hookVars, "post_deploy", false); err != nil {
 			return err
 		}
 	}

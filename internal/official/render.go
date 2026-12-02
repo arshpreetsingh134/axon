@@ -55,6 +55,9 @@ type RenderInput struct {
 	// Catalogs are access catalogs read from the members' images (label io.mycel.module.access, dev profile); a member
 	// without one keeps the observed default (catalogFor).
 	Catalogs map[string]Catalog
+	// HostKeys are the public JWKs of the hosts' proof keys (dev profile: the deploy creates the proof-key Secrets and
+	// derives these from them); a host without one keeps the live configuration's key.
+	HostKeys map[string]json.RawMessage
 	// ServiceKeys mounts a project member's service-principal private key (dev profile, SPEC.md Appendix C.13).
 	ServiceKeys map[string]ServiceKey
 	Titles      map[string]string   // member → materialization [app] title
@@ -87,6 +90,11 @@ type Descriptor struct {
 		Host  string `toml:"host"`
 		App   string `toml:"app"`
 		Image string `toml:"image"`
+		// [product.helix] mode = "storage-engine": the bundle a local engine loads, from a checkout of the workspace.
+		Mode                string `toml:"mode"`
+		LocalBundleCheckout string `toml:"local_bundle_checkout"`
+		LocalBundleVersion  string `toml:"local_bundle_version"`
+		LocalBundleManifest string `toml:"local_bundle_manifest_sha256"`
 	} `toml:"product"`
 	Fabric map[string]any `toml:"fabric"`
 
@@ -201,6 +209,15 @@ var platformTokens = map[string]string{"iam": "mycel_iam", "wfm": "workflow_mana
 
 // appCoreMembers lists the app-core members in render order: the switcher's apps, then every other [[app]] that has a host and is not a
 // worker project. The switcher is the menu, not the set of apps: a cluster may run apps it does not list.
+// AppCoreMembers lists the members the app-core renderer deploys: the switcher apps, then every hosted [[app]] that is not a
+// project (each signs in to the IAM with its own proof key).
+func AppCoreMembers(d *Descriptor) []string { return appCoreMembers(d) }
+
+// HostSecretName is the Secret holding a member's host proof key (key "proof-key"): mycel-host-<k8s name without "app-">.
+func HostSecretName(member string) string {
+	return "mycel-host-" + strings.TrimPrefix(K8sName(member), "app-")
+}
+
 func appCoreMembers(d *Descriptor) []string {
 	var out []string
 	seen := map[string]bool{}
