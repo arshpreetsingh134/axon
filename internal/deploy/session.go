@@ -330,6 +330,14 @@ func (s *Session) reload() error {
 		return err
 	}
 	m.C.Hooks = m.C.Hooks.Merge(s.Ov.Hooks)
+	// keep what the session chose over the descriptor: the environment's domain and front-door port
+	m.C.Domain = s.M.C.Domain
+	if t := s.M.C.Fabric.Traefik; t != nil && t.HTTP > 0 {
+		if m.C.Fabric.Traefik == nil {
+			m.C.Fabric.Traefik = &descriptor.Traefik{}
+		}
+		m.C.Fabric.Traefik.HTTP = t.HTTP
+	}
 	s.M = m
 	return nil
 }

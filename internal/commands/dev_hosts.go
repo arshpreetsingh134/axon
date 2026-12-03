@@ -247,3 +247,51 @@ func sortedNames[V any](m map[string]V) []string {
 	sort.Strings(out)
 	return out
 }
+
+// ensureGeneratedSecrets creates each Secret the rendered workloads read (a secretKeyRef without `optional`) that does not
+// exist and holds only a generated password: clickhouse-<role> (key "password"), which the reference tool creates with
+// ClickHouse. Others are reported by the rollout. Values are never printed.
+func ensureGeneratedSecrets(objs []official.Object, ctx, ns string, dry bool) error {
+	want := map[string]string{} // secret → key
+	var walk func(v any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			if ref, ok := x["secretKeyRef"].(map[string]any); ok && ref["optional"] != true {
+				name, _ := ref["name"].(string)
+				key, _ := ref["key"].(string)
+				if strings.HasPrefix(name, "clickhouse-") && key == "password" {
+					want[name] = key
+				}
+			}
+			for _, c := range x {
+				walk(c)
+			}
+		case []any:
+			for _, c := range x {
+				walk(c)
+			}
+		}
+	}
+	for _, o := range objs {
+		walk(map[string]any(o))
+	}
+	for _, name := range sortedNames(want) {
+		data, err := readSecretData(ctx, ns, name)
+		if err != nil {
+			return err
+		}
+		if data[want[name]] != "" {
+			continue
+		}
+		if dry {
+			ui.Sub("would create Secret %s (a generated password)", name)
+			continue
+		}
+		if err := applySecret(ctx, ns, name, map[string]string{want[name]: deploy.RandomSecret(32)}); err != nil {
+			return err
+		}
+		ui.Sub("created Secret %s (a generated password)", name)
+	}
+	return nil
+}

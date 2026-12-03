@@ -65,6 +65,11 @@ func runPipelineDevDeploy(c *cli.Ctx, m *descriptor.Model, l *official.Layout, e
 			return err
 		}
 		o.Context, o.Build, o.Rebuild, o.Apps = ctx, false, false, nil
+		// the fabric answers on the dev environment's domain, the one the rendered apps use (their IAM issuer, Keycloak
+		// URL and Ingress hosts), not the descriptor's default
+		if e.Domain != "" {
+			m.C.Domain = e.Domain
+		}
 		s, err := openSession(m, o)
 		if err != nil {
 			return err
@@ -161,6 +166,14 @@ func runPipelineDevDeploy(c *cli.Ctx, m *descriptor.Model, l *official.Layout, e
 	if err := ensureClientKeys(clients, ctx, e.Namespace, dry); err != nil {
 		return err
 	}
+	// The cluster IAM's first administrator (SPEC.md Appendix C.19): only the reference tool's deploy makes one, once.
+	if ran, err := ensureFirstAdministrator(m, l, desc, e.Name, ctx, e.Namespace, dry); err != nil {
+		return err
+	} else if ran && helix != nil {
+		if err := helix.point(ctx, e.Namespace); err != nil { // it deployed a Helix of its own under the name helix
+			return err
+		}
+	}
 	keys := map[string]official.ServiceKey{}
 	for _, id := range ids {
 		keys[id.Member] = official.ServiceKey{Secret: id.Secret, Path: id.KeyFile, Extra: id.extraKeys()}
@@ -172,6 +185,9 @@ func runPipelineDevDeploy(c *cli.Ctx, m *descriptor.Model, l *official.Layout, e
 	}
 	if r.dev {
 		if err := ensureAppEnvRefs(r.objs, m, e.Name, ctx, e.Namespace, dry); err != nil {
+			return err
+		}
+		if err := ensureGeneratedSecrets(r.objs, ctx, e.Namespace, dry); err != nil {
 			return err
 		}
 		if err := ensureDevRedirects(m, desc, e.Name, ctx, r.keycloak, r.origins, dry); err != nil {
@@ -247,10 +263,26 @@ func runPipelineDevDeploy(c *cli.Ctx, m *descriptor.Model, l *official.Layout, e
 			rolled = append(rolled, name(o))
 		}
 	}
+	// A licensed product ([product.*], such as the cluster console) needs a license this namespace may not have: it is waited on
+	// briefly, and when it does not become ready the deploy goes on with a warning instead of stopping before the clients and hooks.
+	products := map[string]string{}
+	for key, p := range desc.Product {
+		if p.App != "" {
+			products[official.K8sName(p.App)] = key
+		}
+	}
 	for _, d := range rolled {
 		ui.Step("waiting for deployment/%s", d)
+		wait := timeout
+		if _, ok := products[d]; ok && wait > 2*time.Minute {
+			wait = 2 * time.Minute
+		}
 		if res, err := sh.Run(sh.Cmd{Name: "kubectl", Args: []string{"--context", ctx, "-n", e.Namespace, "rollout", "status", "deployment/" + d,
-			"--timeout", timeout.String()}, Timeout: timeout + time.Minute}); err != nil {
+			"--timeout", wait.String()}, Timeout: wait + time.Minute}); err != nil {
+			if key, ok := products[d]; ok {
+				ui.Warn("deployment/%s ([product.%s]) is not ready after %s: a licensed product runs only with its license; the deploy goes on without it", d, key, wait)
+				continue
+			}
 			return fmt.Errorf("deployment/%s did not become ready: %w\n%s", d, err, strings.TrimSpace(res.Stderr+res.Stdout))
 		}
 	}
