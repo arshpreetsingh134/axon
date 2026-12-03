@@ -922,8 +922,13 @@ encoded with two-space indentation, no HTML escaping, and a trailing newline.
   - A business catalog has roles `access` and `admin`, with teams `access` and `administrators`.
     Its version is `"r"` plus the first 12 hex digits of the SHA-256 of the compact roles list.
   - The platform catalogs (identity, analytics, console, workflow manager) declare their own roles
-    and teams. Their versions are not reproduced yet.
-  - `public_jwk` is derived from the application's proof-key secret, so a reader cannot compute it.
+    and teams. Their version (pass 2, the reference tool's `appCoreCatalog.Version`) is `"r"` plus the
+    first 12 hex digits of the SHA-256 of the compact JSON of the roles sorted, or, when the catalog
+    declares role permissions or pages, of `{"roles": <sorted>, "role_permissions": <each role's
+    permissions sorted, keys in order>, "pages": <as declared>}`. Teams are never part of it. This was
+    verified against the four platform apps of a live environment.
+  - `public_jwk` is the public half of the application's proof key (Secret `mycel-host-<member>`, key
+    `proof-key`, a PKCS#8 P-256 PEM): `{alg: ES256, crv: P-256, kty: EC, use: sig, x, y}`, keys sorted.
 - `providers.json`: one OIDC provider: `admit` `any_verified`, `client_id` and the realm from
   `[fabric.<identity provider>]`, `id` `keycloak`, issuer `https://keycloak.<domain>/realms/<realm>`,
   and `name` `Keycloak (<realm>)`.
@@ -937,7 +942,11 @@ encoded with two-space indentation, no HTML escaping, and a trailing newline.
     the subject is deterministic, a person's identity survives redeploys and realm resets.
 
 The ConfigMap's `mycel.dev/iam-configuration` annotation, which the IAM Deployment repeats, is a
-16-hex-digit content hash whose input is not yet reproduced.
+16-hex-digit content hash whose input is not yet reproduced. It only has to change with the
+configuration: a deploy keeps the live value, and a first deploy records the first 16 hex digits of the
+SHA-256 of the three files joined by newlines. The IAM's first administrator
+(`MYCEL_IAM_FIRST_ADMIN_SUBJECT` and the Deployment's `mycel.dev/first-admin-subject`) is the identity
+provider's user `admin@<cluster>.com`; a first deploy reads its id from Keycloak's admin API.
 
 ### C.11 The dev profile (a developer's namespace)
 
@@ -947,7 +956,8 @@ by `axon up` from the same pins. It renders with the official rules, with these 
 
 - The release is `local`. Images are the members' pins and each worker's Dockerfile `FROM` pin.
   Platform images, which the repository doesn't pin, are read from the live Deployments; a platform
-  product that is not running yet takes the image its `[product.*]` table pins.
+  product that is not running yet takes the image its `[product.*]` table pins, and any other platform
+  app the image the highest-numbered release record runs (`[modules]`).
 - The app-core members are the switcher's apps, then every other `[[app]]` with a host that is not a
   worker project. The switcher decides only the list each member shows (`MYCEL_HOST_APPS`), not which
   apps run.
@@ -966,9 +976,8 @@ by `axon up` from the same pins. It renders with the official rules, with these 
   phase (namespace, Secrets, Postgres and the databases, the fabric's Services and workloads,
   Keycloak's provisioning and the `post_fabric` hooks; no apps, no IAM seed), then renders the apps.
 - `environments/dev.overrides.toml` `[app_env.<app>]` values are applied last, for apps and workers.
-- A member without its proof-key secret, which the reference tool's deploy creates, is left as it
-  is, along with the members of its project. The IAM configuration still declares their teams, and
-  the console keeps their live topology.
+- The deploy creates every member's proof-key secret it lacks (C.16). Only a plan, which changes
+  nothing, still leaves a member without one as it is, along with the members of its project.
 
 The deploy applies only created or changed objects (client-side apply, so the last-applied
 annotation stays the plan's oracle), waits for each rolled-out Deployment, and scales to 0 an
@@ -977,8 +986,9 @@ unrendered `<name>` Deployment once its rendered `<name>-worker` is ready.
 Before anything rolls out, every key the rendered workloads read from Secret `mycel-app-env` (a `secretKeyRef`
 without `optional`) must exist: a pod whose key is missing never starts. A missing key is copied from the developer's
 values (the secret store, then `<infra>/.env`, then the process environment; an empty value counts as set). A key
-whose value there differs from the Secret's is updated, so an edit to `.env` reaches the next deploy; keys only the
-Secret holds (such as generated client keys) stay as they are. Anything still missing stops the deploy, naming the keys, before any workload
+whose value there differs from the Secret's is updated, so an edit to `.env` reaches the next deploy, except that an
+empty value never replaces one the Secret holds; keys only the Secret holds (such as generated client keys) stay as
+they are. Anything still missing stops the deploy, naming the keys, before any workload
 changes. Values are never printed.
 
 ### C.12 Local builds in the dev profile (axon extension)
@@ -1091,3 +1101,69 @@ tenant = "demo-preview"
 After the service clients (C.14), the deploy signs in as `[fabric.console] push_actor`, lists the tenant's grants
 through the app's front door, and adds the missing ones for subject `service:<principal>`. The actor must hold
 `policy_grant` admin in the tenant. A refusal is reported with what to do and does not fail the deploy.
+
+### C.16 App-core runtime Secrets and sign-in in the dev profile (axon extension)
+
+The reference tool creates these on its first deploy; the dev deploy creates them itself, so a namespace comes up from
+nothing with `up --build` alone. Each is created only when absent; values are never printed.
+
+- `mycel-host-<member>` (`proof-key`): each app-core member's P-256 proof key. Its public half goes into the IAM
+  configuration (C.10).
+- `mycel-iam-signing-keys` (`key.pem`): the IAM's token signing key, the classic deploy's
+  `[fabric.iam] signing_key` file (default `<infra>/secrets/iam_signing_key.pem`), generated there when absent.
+- `mycel-iam-provider-secrets` (`keycloak`, `providers` = `{"keycloak": <secret>}`): `[fabric.keycloak] secret`
+  (a `${NAME}` is resolved from the developer's values), kept in step with the descriptor.
+
+Before the rollout, the `[fabric.keycloak]` client gets `<origin>/*` as a redirect and post-logout URI for every hosted
+app's front-door origin it lacks (the dev domain's URLs; another deploy's URIs stay).
+
+### C.17 The local Helix in the dev profile (axon extension)
+
+The apps call `HELIX_URL=http://helix:7373` with auth `none`, which they accept only for that in-namespace name. When
+`[product.helix]` has `mode = "storage-engine"` and a `local_bundle_version` from a workspace checkout
+(`local_bundle_checkout`, verified against `local_bundle_manifest_sha256`), the dev deploy, before any app rolls out:
+
+1. runs the pinned engine image in a namespace of its own (so its data survives a deleted app namespace): a database in
+   a Docker Postgres container, Secret `helix-storage-engine-credentials` (`url`), a 5 GiB volume `helix-files`, the
+   Deployment and Service `helix`;
+2. on an engine with no bundle, streams the pinned bundle into `/data/.helix.storage/storage_engine`, publishes it
+   (`entities model publish`) and, on an empty database, installs the model (`entities model install`). An engine that
+   runs another bundle is reported and left as it is: moving a database that holds data is the developer's decision;
+3. makes the app namespace's `helix` Service an ExternalName to it and scales any in-namespace `helix` Deployment to 0.
+
+The overlay's optional `[helix]` places it: `namespace` (default `<cluster slug>-helix`), `postgres_container` (default
+the cluster's own; another container is reached as `<container>.orb.local:5432`), `database` (default `helix`), or
+`skip = true`. The post-deploy hooks get `AXON_HELIX_NAMESPACE`, `AXON_HELIX_POSTGRES`, `AXON_HELIX_DATABASE` and
+`AXON_HELIX_BUNDLE`, so the cluster's own seeding (master data and the like, through its workflows) can run as a hook.
+
+### C.18 The cluster's `.env.example` (axon extension)
+
+`<infra>/.env.example` is the single list of the secrets a cluster needs. Header lines `# ── Required`,
+`# ── Generated` and `# ── Optional` open its sections; a `NAME=value` line belongs to the section above it, and the
+comment lines right above it describe it. Before a dev deploy changes anything:
+
+- a developer with no `<infra>/.env` gets a copy of the example (mode 0600);
+- a Required name that has no value anywhere (secret store, `.env`, environment) stops the deploy, naming each;
+- a Required value that is empty is noted with the last line of its comment (what waits for it), and the deploy goes on.
+
+
+### C.19 The cluster IAM's first administrator in the dev profile (axon extension)
+
+A new cluster IAM makes `admin@<cluster>.com` its first administrator only through the reference tool's deploy, which writes a
+one-use namespace credential into the IAM's store and claims it; the IAM offers no other way (seeding the person is refused, and
+the boot-time path needs a store handle this IAM build does not pass). So when the IAM's account has no active administrator
+(read from its database: the `security_account` record's `active_admin_count`), the dev deploy runs
+`mycel env deploy <env> --target k8s --keep-on-failure` once, before its own rollout, prepared to run unattended:
+
+- the reference tool's local platform Postgres credential (`~/.config/mycel/platforms/<cluster>/<env>/postgres-secret.yaml`)
+  is set to the cluster's `POSTGRES_PASSWORD`, the file backed up first;
+- every symlink under the members' local sources (such as `node_modules/.bin`) is moved aside and put back afterwards (the
+  reference tool refuses to copy a source tree that holds one);
+- the cluster's app-env values are passed in its environment, never written to disk.
+
+It then checks that the account has an administrator (a failure of the reference deploy after that is only noted, since the dev
+deploy redeploys everything), and makes `helix` reach the local Helix again (C.17). Every later deploy finds the administrator and
+skips this. The reference tool must be on `PATH`.
+
+A licensed product (`[product.*]`, such as the cluster console) that is not ready after 2 minutes is reported and the deploy goes
+on: it runs only with its license.

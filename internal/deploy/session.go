@@ -285,7 +285,11 @@ func (s *Session) runHooks(stage string) error {
 }
 
 // HookVars are the session values a hook sees as AXON_* variables.
-type HookVars struct{ Env, Target, Namespace, KubeContext string }
+type HookVars struct {
+	Env, Target, Namespace, KubeContext string
+	// Extra are more AXON_* variables a deploy step exposes to the hooks (for example the local Helix's location).
+	Extra map[string]string
+}
 
 // RunStage runs the cluster's hook commands of one lifecycle stage in the
 // controller dir (dry: only list them).
@@ -300,6 +304,9 @@ func RunStage(m *descriptor.Model, v HookVars, stage string, dry bool) error {
 		fmt.Sprintf("AXON_HTTP_PORT=%d", m.C.HTTPPort()), "AXON_CONTROLLER_DIR=" + m.Dir,
 		"AXON_ROOT=" + m.Root, "AXON_INFRA_DIR=" + m.Infra, "AXON_KUBE_CONTEXT=" + v.KubeContext,
 		"AXON_STAGE=" + stage,
+	}
+	for _, k := range sortedKeys(v.Extra) {
+		env = append(env, k+"="+v.Extra[k])
 	}
 	for _, c := range cmds {
 		if dry {
@@ -323,6 +330,14 @@ func (s *Session) reload() error {
 		return err
 	}
 	m.C.Hooks = m.C.Hooks.Merge(s.Ov.Hooks)
+	// keep what the session chose over the descriptor: the environment's domain and front-door port
+	m.C.Domain = s.M.C.Domain
+	if t := s.M.C.Fabric.Traefik; t != nil && t.HTTP > 0 {
+		if m.C.Fabric.Traefik == nil {
+			m.C.Fabric.Traefik = &descriptor.Traefik{}
+		}
+		m.C.Fabric.Traefik.HTTP = t.HTTP
+	}
 	s.M = m
 	return nil
 }

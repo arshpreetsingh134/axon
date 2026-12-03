@@ -82,6 +82,7 @@ type iamPage struct {
 type Catalog struct {
 	Roles           []string            `json:"roles"`
 	RolePermissions map[string][]string `json:"role_permissions,omitempty"`
+	Pages           []iamPage           `json:"pages,omitempty"`
 	Teams           []iamTeam           `json:"teams"`
 }
 
@@ -129,13 +130,52 @@ func catalogFor(token string) iamCatalog {
 	return iamCatalog{Roles: []string{"access", "admin"}, Teams: []iamTeam{{"access", []string{"access"}}, {"administrators", []string{"admin"}}}}
 }
 
-// defaultCatalogVersion is "r" + the first 12 hex digits of the SHA-256 of the
-// compact roles list; it reproduces the business catalog's version. The
-// platform catalogs' versions hash more than their roles and come from IAMRuntime.
-func defaultCatalogVersion(c iamCatalog) string {
+// CatalogVersion is the version the reference tool publishes for a platform module's access catalog (SPEC.md Appendix C.10): "r" + the first 12 hex digits of the SHA-256 of the compact JSON of the sorted roles, or, when
+// the catalog declares role permissions or pages, of {"roles": sorted roles, "role_permissions": each role's permissions
+// sorted (keys in order), "pages": the pages as declared}. Teams are never part of it.
+func CatalogVersion(roles []string, perms map[string][]string, pages []iamPage) string {
+	r := append([]string{}, roles...)
+	sort.Strings(r)
+	var v any = r
+	if len(perms) > 0 || len(pages) > 0 {
+		p := map[string][]string{}
+		for role, ps := range perms {
+			q := append([]string{}, ps...)
+			sort.Strings(q)
+			p[role] = q
+		}
+		if pages == nil {
+			pages = []iamPage{}
+		}
+		v = struct {
+			Roles           []string            `json:"roles"`
+			RolePermissions map[string][]string `json:"role_permissions"`
+			Pages           []iamPage           `json:"pages"`
+		}{r, p, pages}
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+	h := sha256.Sum256(bytes.TrimRight(b.Bytes(), "\n"))
+	return "r" + hex.EncodeToString(h[:])[:12]
+}
+
+// businessCatalogVersion is the version of a business module's catalog: "r" + the first 12 hex digits of the SHA-256 of the
+// compact roles list as declared (role permissions are not part of it). The business hosts check their sessions against it.
+func businessCatalogVersion(c iamCatalog) string {
 	b, _ := json.Marshal(c.Roles)
 	h := sha256.Sum256(b)
 	return "r" + hex.EncodeToString(h[:])[:12]
+}
+
+// catalogVersion is a catalog's version: the reference tool's form for the platform modules, the business form otherwise.
+func catalogVersion(tok string, c iamCatalog) string {
+	switch tok {
+	case "mycel_iam", "kpi", "clc", "workflow_manager":
+		return CatalogVersion(c.Roles, c.RolePermissions, c.Pages)
+	}
+	return businessCatalogVersion(c)
 }
 
 // rawToken is a member's module token as declared (underscores kept).
@@ -201,9 +241,8 @@ func RenderIAMConfig(in *RenderInput, people []DemoPerson, realm, client string,
 		host, _, _, _, _ := in.Desc.appEntry(s.App)
 		tok := rawToken(in, s.App)
 		c := catalogFor(tok)
-		fromImage := false
 		if ic, ok := in.Catalogs[s.App]; ok {
-			c.Roles, c.RolePermissions, fromImage = ic.Roles, ic.RolePermissions, true
+			c.Roles, c.RolePermissions, c.Pages = ic.Roles, ic.RolePermissions, ic.Pages
 			if len(ic.Teams) > 0 {
 				c.Teams = ic.Teams
 			}
@@ -214,21 +253,13 @@ func RenderIAMConfig(in *RenderInput, people []DemoPerson, realm, client string,
 		if in.Exclude[s.App] != "" { // left as it is: not registered by this deploy
 			continue
 		}
-		version := rt.CatalogVersion[s.App]
-		if fromImage && version != defaultCatalogVersion(c) && tok != "mycel_iam" && tok != "kpi" && tok != "clc" && tok != "workflow_manager" {
-			// the host checks its sessions against the catalog version it derives from its own image the same way
-			// (the compact roles list; role permissions are not part of it), so a business catalog read from an image
-			// always carries that version, never a stale live one
-			version = defaultCatalogVersion(c)
+		// the host checks its sessions against the catalog version it derives from its own image the same way, so the
+		// version is always computed, never carried over from the live configuration
+		version := catalogVersion(tok, c)
+		jwk := in.HostKeys[s.App] // the public half of the proof key this deploy holds for the host
+		if len(jwk) == 0 {
+			jwk = rt.PublicJWK[s.App]
 		}
-		if version == "" {
-			if tok == "mycel_iam" || tok == "kpi" || tok == "clc" || tok == "workflow_manager" {
-				unknown = append(unknown, "catalog version of "+s.App)
-			} else {
-				version = defaultCatalogVersion(c)
-			}
-		}
-		jwk := rt.PublicJWK[s.App]
 		if len(jwk) == 0 {
 			unknown = append(unknown, "public key of "+s.App+" (generated at deploy)")
 		}
@@ -275,10 +306,18 @@ func RenderIAMConfig(in *RenderInput, people []DemoPerson, realm, client string,
 	ann := map[string]any{}
 	if rt.Annotation != "" {
 		ann["mycel.dev/iam-configuration"] = rt.Annotation
+	} else {
+		// a first deploy: the hash only has to change with the configuration (it rolls the IAM when it does)
+		ann["mycel.dev/iam-configuration"] = IAMConfigHash(applications, providers, seed)
 	}
 	return Object{"apiVersion": "v1", "kind": "ConfigMap",
 		"metadata": map[string]any{"annotations": ann, "name": "mycel-iam-configuration", "namespace": in.Namespace},
 		"data":     map[string]any{"applications.json": applications, "providers.json": providers, "seed.json": seed}}, unknown
+}
+
+// IAMConfigHash is the configuration hash a deploy that finds none records on the IAM configuration and the IAM Deployment.
+func IAMConfigHash(applications, providers, seed string) string {
+	return short16(applications + "\n" + providers + "\n" + seed)
 }
 
 // dnsNamespace is the RFC 4122 DNS namespace (6ba7b810-9dad-11d1-80b4-00c04fd430c8).

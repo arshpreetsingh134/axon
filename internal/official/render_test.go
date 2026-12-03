@@ -262,8 +262,31 @@ func TestRenderIAMConfig(t *testing.T) {
 	if !strings.Contains(data["providers.json"].(string), `"issuer": "https://keycloak.example.test/realms/realm-x"`) {
 		t.Error("provider issuer")
 	}
-	want := map[string]bool{"catalog version of example.kpi": true, "public key of example.kpi (generated at deploy)": true,
+	// the platform catalog's version is computed like every other (SPEC.md Appendix C.10); only keys stay unknown
+	if !strings.Contains(apps, `"catalog_version": "`+CatalogVersion([]string{"member", "admin"}, nil, nil)+`"`) {
+		t.Error("the platform catalog version must be computed")
+	}
+	want := map[string]bool{"public key of example.kpi (generated at deploy)": true,
 		"public key of example.orders.app (generated at deploy)": true}
+	for _, u := range unknown {
+		if strings.HasPrefix(u, "catalog version") {
+			t.Errorf("reported %q", u)
+		}
+	}
+	// a host key the deploy holds replaces the unknown
+	in.HostKeys = map[string]json.RawMessage{"example.kpi": json.RawMessage(`{"kty":"EC","x":"k"}`)}
+	cm2, unknown2 := RenderIAMConfig(in, people, "realm-x", "client-x", rt)
+	if !strings.Contains(Normalize(cm2)["data"].(map[string]any)["applications.json"].(string), `"x": "k"`) {
+		t.Error("the deploy's host key must be listed")
+	}
+	for _, u := range unknown2 {
+		if strings.Contains(u, "example.kpi") {
+			t.Errorf("still unknown: %s", u)
+		}
+	}
+	if ann := Normalize(cm)["metadata"].(map[string]any)["annotations"].(map[string]any)["mycel.dev/iam-configuration"]; ann == nil || ann == "" {
+		t.Error("a first deploy must record a configuration hash")
+	}
 	for _, u := range unknown {
 		delete(want, u)
 	}

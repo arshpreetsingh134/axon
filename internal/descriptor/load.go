@@ -54,6 +54,16 @@ type Overlay struct {
 	ServiceRoles map[string][]string `toml:"service_roles"`
 	// FormsPolicy lists the Forms Policy grants the dev deploy gives service principals (SPEC.md Appendix C.15).
 	FormsPolicy *FormsPolicyGrants `toml:"forms_policy"`
+	// Helix places the local Helix storage engine a dev namespace's `helix` name points at (SPEC.md Appendix C.17).
+	Helix HelixConfig `toml:"helix"`
+}
+
+// HelixConfig is the overlay's [helix]. Every field has a default, so the table is optional.
+type HelixConfig struct {
+	Skip              bool   `toml:"skip"`               // leave Helix alone (the developer runs one some other way)
+	Namespace         string `toml:"namespace"`          // default <cluster slug>-helix
+	PostgresContainer string `toml:"postgres_container"` // the Docker Postgres holding its database; default the cluster's own
+	Database          string `toml:"database"`           // default "helix"
 }
 
 // FormsPolicyGrants is the overlay's [forms_policy]: the Forms Policy app, the tenant, and per service principal the

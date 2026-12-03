@@ -6,12 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"axon/internal/cli"
 	"axon/internal/descriptor"
 	"axon/internal/envcfg"
 	"axon/internal/official"
+	"axon/internal/release"
 	"axon/internal/sh"
 	"axon/internal/ui"
 )
@@ -135,6 +137,7 @@ type rendered struct {
 	dev       bool
 	iamOrigin string            // the cluster IAM's front-door URL (dev)
 	origins   map[string]string // each hosted app's front-door URL (dev)
+	keycloak  string            // the identity provider's front-door URL (dev)
 }
 
 // renderOfficial renders the deploy objects of an environment of a
@@ -172,9 +175,6 @@ func renderOfficial(m *descriptor.Model, l *official.Layout, e *envcfg.Env, env,
 		if len(keys) > 0 {
 			in.ServiceKeys = keys[0]
 		}
-		if !offline {
-			in.Catalogs = imageCatalogs(in.Images)
-		}
 		in.Scheme, in.PGDocker, in.ImageIDs = "http", true, true
 		in.FrontPort = fabricInt(desc, "traefik", "http")
 		in.PG = official.PG{Host: "host.docker.internal", Port: fabricInt(desc, "postgres", "port"), User: "mycel"}
@@ -184,7 +184,13 @@ func renderOfficial(m *descriptor.Model, l *official.Layout, e *envcfg.Env, env,
 		traefikSvc = "traefik"
 		in.Entrypoints, in.NoPullSecret = "web", true
 		if !offline {
-			devRuntime(ctx, e.Namespace, in, desc)
+			devRuntime(ctx, e.Namespace, in, desc, latestReleaseModules(m))
+			// the catalogs of every member, the platform apps' included, once devRuntime has chosen their images
+			in.Catalogs = imageCatalogs(in.Images)
+			// the hosts' public proof keys, from the proof-key Secrets (a deploy has created any that were missing)
+			if hk, err := ensureHostKeys(desc, ctx, e.Namespace, true); err == nil {
+				in.HostKeys = hk
+			}
 		}
 	} else {
 		rec, err := loadRelease(m, version)
@@ -210,15 +216,18 @@ func renderOfficial(m *descriptor.Model, l *official.Layout, e *envcfg.Env, env,
 	in.ClusterName = m.C.Name
 	if !offline {
 		in.IAMFirstAdminSubject, in.IAMConfigHash = liveIAMInputs(ctx, e.Namespace, desc)
+		if dev && in.IAMFirstAdminSubject == "" {
+			// a first deploy: the first administrator is the identity provider's user admin@<cluster>.com
+			sub, err := firstAdminSubject(m, desc, in, env, ctx)
+			if err != nil {
+				ui.Warn("the first IAM administrator: %v", err)
+			}
+			in.IAMFirstAdminSubject = sub
+		}
 	}
-	objs, shadow, skipped := official.RenderAppCore(in)
-	workers, wskipped := official.RenderWorkers(in)
-	objs, skipped = append(objs, workers...), append(skipped, wskipped...)
-	if !dev {
-		fabric, fskipped := official.RenderFabric(in, official.LoadFabricVars(m.Dir, env, tables))
-		objs, skipped = append(objs, fabric...), append(skipped, fskipped...)
-		objs = append(objs, official.RenderDatabases(in))
-	}
+	// The IAM configuration comes first: the IAM Deployment carries its hash.
+	var iamObjs []official.Object
+	var iamSkipped []string
 	if kc, ok := desc.Fabric["keycloak"].(map[string]any); ok {
 		var liveIAM official.Object
 		if !offline {
@@ -230,11 +239,25 @@ func renderOfficial(m *descriptor.Model, l *official.Layout, e *envcfg.Env, env,
 		realm, _ := kc["realm"].(string)
 		client, _ := kc["client"].(string)
 		iam, unknown := official.RenderIAMConfig(in, official.LoadDemoPeople(m.Dir), realm, client, official.LiveIAMRuntime(liveIAM))
-		objs = append(objs, iam)
+		iamObjs = append(iamObjs, iam)
 		for _, u := range unknown {
-			skipped = append(skipped, "IAM configuration: "+u)
+			iamSkipped = append(iamSkipped, "IAM configuration: "+u)
+		}
+		if in.IAMConfigHash == "" && dev {
+			md, _ := iam["metadata"].(map[string]any)
+			ann, _ := md["annotations"].(map[string]any)
+			in.IAMConfigHash, _ = ann["mycel.dev/iam-configuration"].(string)
 		}
 	}
+	objs, shadow, skipped := official.RenderAppCore(in)
+	workers, wskipped := official.RenderWorkers(in)
+	objs, skipped = append(objs, workers...), append(skipped, wskipped...)
+	if !dev {
+		fabric, fskipped := official.RenderFabric(in, official.LoadFabricVars(m.Dir, env, tables))
+		objs, skipped = append(objs, fabric...), append(skipped, fskipped...)
+		objs = append(objs, official.RenderDatabases(in))
+	}
+	objs, skipped = append(objs, iamObjs...), append(skipped, iamSkipped...)
 	if !dev { // a developer's namespace carries no NetworkPolicies
 		objs = append(objs, official.RenderNetworkPolicies(in, append(append([]official.Object{}, objs...), shadow...), official.LoadFrontendIP(m.Dir, env))...)
 		objs = append(objs, official.RenderSingletons(in, official.LoadHelixVaultURL(m.Dir, env))...)
@@ -250,7 +273,8 @@ func renderOfficial(m *descriptor.Model, l *official.Layout, e *envcfg.Env, env,
 			iamOrigin = in.URL(a.Host)
 		}
 	}
-	return &rendered{objs: objs, skipped: skipped, version: version, dev: dev, iamOrigin: iamOrigin, origins: origins}, nil
+	return &rendered{objs: objs, skipped: skipped, version: version, dev: dev, iamOrigin: iamOrigin, origins: origins,
+		keycloak: in.URL("keycloak")}, nil
 }
 
 // fabricInt reads [fabric.<name>] <key> as an int (0 when absent).
@@ -270,7 +294,7 @@ func fabricInt(d *official.Descriptor, name, key string) int {
 // platform apps' images (they are pinned by the reference tool, not the
 // repository), and the members left as they are because their proof-key
 // secret does not exist yet (only its existence is checked, never its value).
-func devRuntime(ctx, ns string, in *official.RenderInput, desc *official.Descriptor) {
+func devRuntime(ctx, ns string, in *official.RenderInput, desc *official.Descriptor, released map[string]string) {
 	in.Exclude = map[string]string{}
 	apps := map[string]bool{}
 	for _, a := range desc.App {
@@ -290,6 +314,9 @@ func devRuntime(ctx, ns string, in *official.RenderInput, desc *official.Descrip
 		if in.Images[name] == "" { // not running yet (a fresh namespace): the image the descriptor pins for the product
 			in.Images[name] = productImage(desc, name)
 		}
+		if in.Images[name] == "" { // nor a product (the platform apps): the image the latest release runs
+			in.Images[name] = released[name]
+		}
 		isProject := false
 		for _, a := range desc.App {
 			if a.Name == name && a.Kind == "project" {
@@ -300,7 +327,7 @@ func devRuntime(ctx, ns string, in *official.RenderInput, desc *official.Descrip
 			continue
 		}
 		if _, err := sh.Output("kubectl", "--context", ctx, "-n", ns, "get", "secret", "mycel-host-"+strings.TrimPrefix(N, "app-"), "-o", "name"); err != nil {
-			in.Exclude[name] = "no proof-key secret yet; the reference tool's deploy creates it"
+			in.Exclude[name] = "no proof-key secret yet; a deploy creates it"
 			left[projectOf(name)] = true
 		}
 	}
@@ -344,4 +371,73 @@ func projectOf(name string) string {
 		return name[:i]
 	}
 	return name
+}
+
+// latestReleaseModules is the [modules] table of the highest-numbered release record (nil when there is none).
+func latestReleaseModules(m *descriptor.Model) map[string]string {
+	files, _ := filepath.Glob(filepath.Join(release.Dir(m.Dir), "*.toml"))
+	best, bestV := "", []int(nil)
+	for _, f := range files {
+		v := strings.TrimSuffix(filepath.Base(f), ".toml")
+		var parts []int
+		ok := true
+		for _, p := range strings.Split(v, ".") {
+			n, err := strconv.Atoi(p)
+			if err != nil {
+				ok = false
+				break
+			}
+			parts = append(parts, n)
+		}
+		if !ok {
+			continue
+		}
+		if bestV == nil || versionLess(bestV, parts) {
+			best, bestV = v, parts
+		}
+	}
+	if best == "" {
+		return nil
+	}
+	r, err := loadRelease(m, best)
+	if err != nil {
+		return nil
+	}
+	return r.Table("modules")
+}
+
+func versionLess(a, b []int) bool {
+	for i := 0; i < len(a) && i < len(b); i++ {
+		if a[i] != b[i] {
+			return a[i] < b[i]
+		}
+	}
+	return len(a) < len(b)
+}
+
+// firstAdminSubject is the identity provider's subject of admin@<cluster>.com: the Keycloak user id the IAM bootstraps as its
+// first administrator.
+func firstAdminSubject(m *descriptor.Model, desc *official.Descriptor, in *official.RenderInput, env, ctx string) (string, error) {
+	kc, _ := desc.Fabric["keycloak"].(map[string]any)
+	realm, _ := kc["realm"].(string)
+	if realm == "" {
+		return "", fmt.Errorf("no [fabric.keycloak] realm")
+	}
+	pw, ok := developerValue(m, env, ctx, "KEYCLOAK_ADMIN_PASSWORD")
+	if !ok || pw == "" {
+		pw = "admin"
+	}
+	k, err := keycloakSignIn(in.URL("keycloak"), "admin", pw)
+	if err != nil {
+		return "", err
+	}
+	email := "admin@" + m.C.Name + ".com"
+	id, err := k.userID(realm, email)
+	if err != nil {
+		return "", err
+	}
+	if id == "" {
+		return "", fmt.Errorf("realm %s has no user %s (the Keycloak provisioning creates it)", realm, email)
+	}
+	return id, nil
 }
