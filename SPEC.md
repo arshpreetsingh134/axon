@@ -1146,3 +1146,24 @@ comment lines right above it describe it. Before a dev deploy changes anything:
 - a Required name that has no value anywhere (secret store, `.env`, environment) stops the deploy, naming each;
 - a Required value that is empty is noted with the last line of its comment (what waits for it), and the deploy goes on.
 
+
+### C.19 The cluster IAM's first administrator in the dev profile (axon extension)
+
+A new cluster IAM makes `admin@<cluster>.com` its first administrator only through the reference tool's deploy, which writes a
+one-use namespace credential into the IAM's store and claims it; the IAM offers no other way (seeding the person is refused, and
+the boot-time path needs a store handle this IAM build does not pass). So when the IAM's account has no active administrator
+(read from its database: the `security_account` record's `active_admin_count`), the dev deploy runs
+`mycel env deploy <env> --target k8s --keep-on-failure` once, before its own rollout, prepared to run unattended:
+
+- the reference tool's local platform Postgres credential (`~/.config/mycel/platforms/<cluster>/<env>/postgres-secret.yaml`)
+  is set to the cluster's `POSTGRES_PASSWORD`, the file backed up first;
+- every symlink under the members' local sources (such as `node_modules/.bin`) is moved aside and put back afterwards (the
+  reference tool refuses to copy a source tree that holds one);
+- the cluster's app-env values are passed in its environment, never written to disk.
+
+It then checks that the account has an administrator (a failure of the reference deploy after that is only noted, since the dev
+deploy redeploys everything), and makes `helix` reach the local Helix again (C.17). Every later deploy finds the administrator and
+skips this. The reference tool must be on `PATH`.
+
+A licensed product (`[product.*]`, such as the cluster console) that is not ready after 2 minutes is reported and the deploy goes
+on: it runs only with its license.
