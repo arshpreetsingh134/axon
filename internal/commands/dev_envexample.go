@@ -12,7 +12,8 @@ import (
 	"axon/internal/ui"
 )
 
-// The cluster's <infra>/.env.example is the single list of the secrets it needs (SPEC.md Appendix C.18). Its sections are
+// The list of secrets a dev deploy checks (SPEC.md Appendix C.18): the developer's own <infra>/axon.env.example when it exists
+// (kept out of the repository), else the cluster's <infra>/.env.example. Its sections are
 // marked by "# ── Required", "# ── Generated" and "# ── Optional" header lines; a NAME=value line belongs to the section above
 // it, and the comment lines right above a name describe it.
 
@@ -59,7 +60,12 @@ func readEnvExample(path string) (entries []envExampleEntry, ok bool, err error)
 // none (mode 0600), stops when a Required name has no value anywhere (secret store, .env, environment), and notes each Required
 // value that is empty (allowed; its comment says what waits for it).
 func checkEnvExample(m *descriptor.Model, envName, ctx string, dry bool) error {
-	example := filepath.Join(m.Infra, ".env.example")
+	// A developer's own list (<infra>/axon.env.example, kept out of the repository) wins over the cluster's .env.example: the
+	// shared file stays the one every tool reads, and a file without section markers only seeds a missing .env.
+	example := filepath.Join(m.Infra, "axon.env.example")
+	if _, err := os.Stat(example); err != nil {
+		example = filepath.Join(m.Infra, ".env.example")
+	}
 	entries, ok, err := readEnvExample(example)
 	if err != nil || !ok {
 		return err
@@ -67,7 +73,7 @@ func checkEnvExample(m *descriptor.Model, envName, ctx string, dry bool) error {
 	envFile := filepath.Join(m.Infra, ".env")
 	if _, err := os.Stat(envFile); os.IsNotExist(err) {
 		if dry {
-			ui.Sub("would create %s from %s", filepath.Join(m.L.Infra, ".env"), filepath.Join(m.L.Infra, ".env.example"))
+			ui.Sub("would create %s from %s", filepath.Join(m.L.Infra, ".env"), filepath.Join(m.L.Infra, filepath.Base(example)))
 		} else {
 			b, err := os.ReadFile(example)
 			if err != nil {
@@ -76,7 +82,7 @@ func checkEnvExample(m *descriptor.Model, envName, ctx string, dry bool) error {
 			if err := os.WriteFile(envFile, b, 0o600); err != nil {
 				return err
 			}
-			ui.Note("created %s from .env.example: fill its Required values from the team secret store", filepath.Join(m.L.Infra, ".env"))
+			ui.Note("created %s from %s: fill its Required values from the team secret store", filepath.Join(m.L.Infra, ".env"), filepath.Base(example))
 		}
 	}
 	var missing, empty []string
@@ -96,8 +102,8 @@ func checkEnvExample(m *descriptor.Model, envName, ctx string, dry bool) error {
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("%s lacks %s, which .env.example lists as Required: add each line (copy it from %s; an empty value is allowed where its comment says so)",
-			filepath.Join(m.L.Infra, ".env"), strings.Join(missing, ", "), filepath.Join(m.L.Infra, ".env.example"))
+		return fmt.Errorf("%s lacks %s, which %s lists as Required: add each line (copy it from there; an empty value is allowed where its comment says so)",
+			filepath.Join(m.L.Infra, ".env"), strings.Join(missing, ", "), filepath.Join(m.L.Infra, filepath.Base(example)))
 	}
 	for _, e := range empty {
 		ui.Note("%s is empty%s", strings.SplitN(e, " — ", 2)[0], suffix(e))
