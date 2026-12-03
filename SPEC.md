@@ -1138,11 +1138,13 @@ the cluster's own; another container is reached as `<container>.orb.local:5432`)
 
 ### C.18 The cluster's `.env.example` (axon extension)
 
-`<infra>/.env.example` is the single list of the secrets a cluster needs. Header lines `# ── Required`,
+The list a dev deploy checks is the developer's own `<infra>/axon.env.example` when it exists (kept out of the repository, so
+the shared `.env.example` stays the file every tool reads), else the cluster's `<infra>/.env.example`. Header lines `# ── Required`,
 `# ── Generated` and `# ── Optional` open its sections; a `NAME=value` line belongs to the section above it, and the
 comment lines right above it describe it. Before a dev deploy changes anything:
 
-- a developer with no `<infra>/.env` gets a copy of the example (mode 0600);
+- a developer with no `<infra>/.env` gets a copy of that list (mode 0600);
+- a list without section headers (such as a plain `.env.example`) only seeds a missing `.env`: nothing is Required;
 - a Required name that has no value anywhere (secret store, `.env`, environment) stops the deploy, naming each;
 - a Required value that is empty is noted with the last line of its comment (what waits for it), and the deploy goes on.
 
