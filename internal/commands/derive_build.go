@@ -32,7 +32,12 @@ func deriveLocalBuilds(clusterDir, workspace string, l *official.Layout) ([]desc
 	}
 	files, _ := filepath.Glob(filepath.Join(clusterDir, ".github", "workflows", "*.yml"))
 	sort.Strings(files)
-	checkouts := &checkoutIndex{root: workspace}
+	checkouts := &checkoutIndex{root: workspace, preferred: map[string]bool{}}
+	for _, m := range l.Workflow.Materializations {
+		if m.LocalCheckoutPath != "" {
+			checkouts.preferred[filepath.Clean(filepath.Join(workspace, m.LocalCheckoutPath))] = true
+		}
+	}
 	var out []descriptor.LocalBuild
 	var notes []string
 	seen := map[string]bool{}
@@ -268,15 +273,19 @@ func dockerfileWatch(dockerfile string, contexts, args map[string]string) []stri
 	return out
 }
 
-// checkoutIndex finds a local Git checkout by its origin repository (owner/name), searching the workspace.
+// checkoutIndex finds a local Git checkout by its origin repository (owner/name), searching the workspace. When several
+// checkouts share an origin (a main clone plus Git worktrees), it picks, in order: a checkout the workflow file names as a
+// materialization's local_checkout_path; a main clone (.git is a directory) over a worktree (.git is a file); the
+// shortest path, then the lexically first. Walk order never decides, so a feature worktree cannot shadow the clone.
 type checkoutIndex struct {
-	root  string
-	repos map[string]string
+	root      string
+	preferred map[string]bool // absolute, cleaned local_checkout_path values
+	repos     map[string][]string
 }
 
 func (c *checkoutIndex) find(repo string) string {
 	if c.repos == nil {
-		c.repos = map[string]string{}
+		c.repos = map[string][]string{}
 		_ = filepath.WalkDir(c.root, func(p string, d os.DirEntry, err error) error {
 			if err != nil || !d.IsDir() {
 				return nil
@@ -286,13 +295,38 @@ func (c *checkoutIndex) find(repo string) string {
 			}
 			if _, err := os.Stat(filepath.Join(p, ".git")); err == nil {
 				if u, err := sh.Output("git", "-C", p, "remote", "get-url", "origin"); err == nil {
-					c.repos[repoSlug(u)] = p
+					slug := repoSlug(u)
+					c.repos[slug] = append(c.repos[slug], p)
 				}
 			}
 			return nil
 		})
 	}
-	return c.repos[repoSlug(repo)]
+	return c.pick(c.repos[repoSlug(repo)])
+}
+
+// pick chooses among checkouts of one origin; see checkoutIndex.
+func (c *checkoutIndex) pick(cands []string) string {
+	if len(cands) == 0 {
+		return ""
+	}
+	rank := func(p string) int {
+		if c.preferred[filepath.Clean(p)] {
+			return 0
+		}
+		if fi, err := os.Stat(filepath.Join(p, ".git")); err == nil && fi.IsDir() {
+			return 1
+		}
+		return 2
+	}
+	best := cands[0]
+	for _, p := range cands[1:] {
+		rp, rb := rank(p), rank(best)
+		if rp < rb || rp == rb && (len(p) < len(best) || len(p) == len(best) && p < best) {
+			best = p
+		}
+	}
+	return best
 }
 
 // repoSlug is owner/name in lower case, from a URL or a bare owner/name.

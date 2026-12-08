@@ -2,6 +2,7 @@ package commands
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -88,5 +89,39 @@ func TestDevIdentitiesFromWorkflowClientEnv(t *testing.T) {
 	if len(ids) != 1 || ids[0].ClientID != "shop.worker" || strings.Join(ids[0].Sites, ",") != "shop.app.a,shop.app.b" ||
 		ids[0].Issuer != "http://iam.localhost:8095" || ids[0].Secret != "app-shop-wfc-service-key" {
 		t.Fatalf("identities %+v", ids)
+	}
+}
+
+// A worktree sorted after the main clone used to win because the walk kept the last checkout per origin.
+func TestCheckoutIndexPrefersNamedThenMainClone(t *testing.T) {
+	ws := t.TempDir()
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	main := filepath.Join(ws, "org", "org.app")
+	if err := os.MkdirAll(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(main, "init", "-q")
+	run(main, "remote", "add", "origin", "git@github.com:Org/org.app.git")
+	run(main, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x")
+	wt := filepath.Join(ws, "org", "wt-org-feature")
+	run(main, "worktree", "add", "-q", "-b", "feature", wt)
+
+	idx := &checkoutIndex{root: ws}
+	if got := idx.find("Org/org.app"); got != main {
+		t.Fatalf("no preference: got %q, want main clone %q", got, main)
+	}
+	idx = &checkoutIndex{root: ws, preferred: map[string]bool{wt: true}}
+	if got := idx.find("https://github.com/org/org.app"); got != wt {
+		t.Fatalf("named checkout: got %q, want %q", got, wt)
+	}
+	if got := idx.find("org/other"); got != "" {
+		t.Fatalf("unknown origin: got %q, want empty", got)
 	}
 }
