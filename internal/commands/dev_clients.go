@@ -45,7 +45,9 @@ func memberEnv(name string, base map[string]string, overrides map[string]map[str
 // serviceClients reads every single-site service client the descriptor's members declare:
 //   - a workflow client's identity map: WFC_SERVICE_IDENTITIES (origin → env prefix) with WFC_SERVICE_AUDIENCES
 //     (origin → application), <prefix>CLIENT_ID and <prefix>KEY_PEM_BASE64;
-//   - an app-to-app client: <T>_CLIENT_ID with <T>_CLIENT_AUDIENCE and <T>_CLIENT_KEY_PEM_BASE64.
+//   - an app-to-app client: <T>_CLIENT_ID with <T>_CLIENT_AUDIENCE and <T>_CLIENT_KEY_PEM_BASE64;
+//   - a member that signs in as itself: WFC_AUTH_SERVICE_ID with WFC_AUTH_KEY_PEM_BASE64, at WFC_AUTH_AUDIENCE or else
+//     the member's only <X>_AUTH_AUDIENCE (an app that merely names its allowed caller in WFC_AUTH_SERVICE_ID has no key).
 //
 // Only keys given as an app-env Secret reference (`${NAME}`) are managed; a client whose ID or audience is still a
 // reference, or whose key is a file or inline value, is reported in notes and left alone.
@@ -71,6 +73,13 @@ func serviceClients(desc *official.Descriptor, overrides map[string]map[string]s
 			for origin, prefix := range prefixes {
 				add(serviceClient{Member: a.Name, Principal: strings.TrimSpace(env[prefix+"CLIENT_ID"]), Site: strings.TrimSpace(audiences[origin]), Worker: true},
 					env[prefix+"KEY_PEM_BASE64"])
+			}
+		}
+		if id, key := strings.TrimSpace(env["WFC_AUTH_SERVICE_ID"]), env["WFC_AUTH_KEY_PEM_BASE64"]; id != "" && strings.TrimSpace(key) != "" {
+			if site := authAudience(env); site != "" {
+				add(serviceClient{Member: a.Name, Principal: id, Site: site}, key)
+			} else {
+				notes = append(notes, fmt.Sprintf("%s: %s: no WFC_AUTH_AUDIENCE and no single <X>_AUTH_AUDIENCE; not managed", a.Name, id))
 			}
 		}
 		for k, v := range env {
@@ -108,6 +117,25 @@ func serviceClients(desc *official.Descriptor, overrides map[string]map[string]s
 		uniq = append(uniq, c)
 	}
 	return uniq, notes
+}
+
+// authAudience is the site a self-signing member calls: WFC_AUTH_AUDIENCE, else the one value its <X>_AUTH_AUDIENCE
+// settings share ("" when there is none or they differ).
+func authAudience(env map[string]string) string {
+	if a := strings.TrimSpace(env["WFC_AUTH_AUDIENCE"]); a != "" {
+		return a
+	}
+	site := ""
+	for k, v := range env {
+		if v = strings.TrimSpace(v); !strings.HasSuffix(k, "_AUTH_AUDIENCE") || v == "" {
+			continue
+		}
+		if site != "" && site != v {
+			return ""
+		}
+		site = v
+	}
+	return site
 }
 
 // mapClientSite finds the site of a client whose audience is given as an origin → application map rather than a

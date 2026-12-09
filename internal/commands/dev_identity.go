@@ -368,7 +368,13 @@ func provisionPrincipal(c *iamadmin.Client, principal string, sites []string, ch
 			// IAM's grant sets the principal's role list on the site: send every role it should hold, not only the
 			// missing ones, which would drop the roles it already holds.
 			if _, err := c.Act(site, "grant", url.Values{"target": {principal}, "role": known}); err != nil {
-				return 0, err
+				if !strings.Contains(err.Error(), "refused (403)") {
+					return 0, err
+				}
+				// IAM's policy refused it (e.g. a principal's owner may not grant it a role while the account has another
+				// administrator): the deploy goes on; another administrator grants it in IAM, and the next run finds it held.
+				ui.Warn("%s on %s: IAM refused the grant of %s (%v); another administrator must grant it", principal, site, strings.Join(known, ", "), err)
+				continue
 			}
 			ui.Sub("granted %s on %s to %s", strings.Join(known, ", "), site, principal)
 			held = true

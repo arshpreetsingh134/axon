@@ -184,3 +184,36 @@ func TestAppEnvRefs(t *testing.T) {
 		t.Fatalf("refs: %v", got)
 	}
 }
+
+// A job worker signs in as itself (WFC_AUTH_SERVICE_ID with its own key); an app naming its allowed caller has no key.
+func TestServiceClientsSelfSigningMember(t *testing.T) {
+	d := loadDesc(t, clientsDesc)
+	over := map[string]map[string]string{
+		"shop.wfc.worker": {"WFC_AUTH_SERVICE_ID": "jobs-worker", "JOBS_AUTH_AUDIENCE": "shop.orders", "WFC_AUTH_KEY_PEM_BASE64": "${SHOP_JOBS_WORKER_KEY}"},
+		"shop.quote":      {"WFC_AUTH_SERVICE_ID": "quote-worker", "WFC_AUTH_AUDIENCE": "shop.quote"},
+	}
+	got, _ := serviceClients(d, over)
+	var jobs []serviceClient
+	for _, c := range got {
+		if c.Principal == "jobs-worker" || c.Principal == "quote-worker" {
+			jobs = append(jobs, c)
+		}
+	}
+	want := []serviceClient{{Member: "shop.wfc.worker", Principal: "jobs-worker", Site: "shop.orders", KeyRef: "SHOP_JOBS_WORKER_KEY"}}
+	if !reflect.DeepEqual(jobs, want) {
+		t.Fatalf("self-signing clients\n got %+v\nwant %+v", jobs, want)
+	}
+	over["shop.wfc.worker"]["WFC_AUTH_AUDIENCE"] = "shop.billing"
+	if got, _ := serviceClients(d, over); !containsClient(got, "jobs-worker", "shop.billing") {
+		t.Fatalf("WFC_AUTH_AUDIENCE must win: %+v", got)
+	}
+}
+
+func containsClient(cs []serviceClient, principal, site string) bool {
+	for _, c := range cs {
+		if c.Principal == principal && c.Site == site {
+			return true
+		}
+	}
+	return false
+}
