@@ -72,10 +72,13 @@ type iamTeam struct {
 	Roles []string `json:"roles"`
 }
 
+// iamPage is one page of an access catalog. Methods (app core 0.2.0-rc.31) scopes an API page to its HTTP methods, so one
+// path may be listed once per method set; a page without it (older images) is written, and versioned, exactly as before.
 type iamPage struct {
-	Path       string `json:"path"`
-	Title      string `json:"title"`
-	Permission string `json:"permission"`
+	Path       string   `json:"path"`
+	Title      string   `json:"title"`
+	Permission string   `json:"permission"`
+	Methods    []string `json:"methods,omitempty"`
 }
 
 // Catalog is an access catalog a module image declares (label io.mycel.module.access).
@@ -123,8 +126,10 @@ func catalogFor(token string) iamCatalog {
 				"admin":    {"workflow_manager.read", "workflow_manager.operate", "workflow_manager.cancel"},
 				"operator": {"workflow_manager.read", "workflow_manager.operate"},
 				"viewer":   {"workflow_manager.read"}},
-			Pages: []iamPage{{"/", "Workflows", "workflow_manager.read"}, {"/api/workflows", "Start a workflow", "workflow_manager.operate"},
-				{"/api/workflow/signal", "Signal a workflow", "workflow_manager.operate"}, {"/api/workflow/cancel", "Cancel a workflow", "workflow_manager.cancel"}},
+			Pages: []iamPage{{Path: "/", Title: "Workflows", Permission: "workflow_manager.read"},
+				{Path: "/api/workflows", Title: "Start a workflow", Permission: "workflow_manager.operate"},
+				{Path: "/api/workflow/signal", Title: "Signal a workflow", Permission: "workflow_manager.operate"},
+				{Path: "/api/workflow/cancel", Title: "Cancel a workflow", Permission: "workflow_manager.cancel"}},
 			Teams: []iamTeam{{"viewers", []string{"viewer"}}, {"operators", []string{"operator"}}, {"administrators", []string{"admin"}}}}
 	}
 	return iamCatalog{Roles: []string{"access", "admin"}, Teams: []iamTeam{{"access", []string{"access"}}, {"administrators", []string{"admin"}}}}

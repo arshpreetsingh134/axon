@@ -485,3 +485,60 @@ func keysOf(m map[string]Object) []string {
 	}
 	return out
 }
+
+// App core 0.2.0-rc.31 scopes an API page to HTTP methods, so one path is listed once per method set. The IAM refuses a
+// registration that lists a path twice without them ("a page path is listed twice"), so they must reach applications.json.
+func TestRenderIAMConfigKeepsPageMethods(t *testing.T) {
+	label := `{"version":1,"roles":["shop-reader","shop-clerk"],"role_permissions":{"shop-reader":["shop.order.read"],"shop-clerk":["shop.order.read","shop.order.edit"]},` +
+		`"pages":[{"path":"/","title":"Orders","permission":"shop.order.read","methods":["GET"]},` +
+		`{"path":"/api/orders","title":"List orders","permission":"shop.order.read","methods":["GET"]},` +
+		`{"path":"/api/orders","title":"Create an order","permission":"shop.order.edit","methods":["POST"]}],` +
+		`"teams":[{"name":"readers","roles":["shop-reader"]},{"name":"clerks","roles":["shop-clerk"]}]}`
+	c, err := ParseCatalog(label)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Pages) != 3 || len(c.Pages[2].Methods) != 1 || c.Pages[2].Methods[0] != "POST" {
+		t.Fatalf("methods not read: %+v", c.Pages)
+	}
+	in := renderFixture(t)
+	in.Catalogs = map[string]Catalog{"example.shop.app": c}
+	rt := IAMRuntime{PublicJWK: map[string]json.RawMessage{}, CatalogVersion: map[string]string{}, Subject: map[string]string{}}
+	cm, _ := RenderIAMConfig(in, nil, "realm-x", "client-x", rt)
+	var doc struct {
+		Applications []struct {
+			ID    string    `json:"application_id"`
+			Pages []iamPage `json:"pages"`
+		} `json:"applications"`
+	}
+	if err := json.Unmarshal([]byte(Normalize(cm)["data"].(map[string]any)["applications.json"].(string)), &doc); err != nil {
+		t.Fatal(err)
+	}
+	var pages []iamPage
+	for _, a := range doc.Applications {
+		if a.ID == "example.shop.app" {
+			pages = a.Pages
+		}
+	}
+	seen := map[string]bool{}
+	for _, p := range pages {
+		if len(p.Methods) == 0 {
+			t.Errorf("page %s lost its methods", p.Path)
+		}
+		for _, m := range p.Methods {
+			if k := p.Path + " " + m; seen[k] {
+				t.Errorf("%s listed twice", k)
+			} else {
+				seen[k] = true
+			}
+		}
+	}
+	if len(seen) != 3 {
+		t.Errorf("pages %+v", pages)
+	}
+	// a page without methods (an older image) is written, and versioned, exactly as before
+	b, _ := json.Marshal(iamPage{Path: "/", Title: "Workflows", Permission: "workflow_manager.read"})
+	if strings.Contains(string(b), "methods") {
+		t.Errorf("an older page gained a methods key: %s", b)
+	}
+}

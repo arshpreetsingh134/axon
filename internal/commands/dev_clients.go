@@ -201,13 +201,24 @@ func mapClientSite(env map[string]string, p string) (string, bool) {
 	return "", false
 }
 
-// chooseClientRoles picks what a client is granted on its site: the overlay's [service_roles] for it; else the
-// catalog role named like the principal; else the catalog's only role that carries permissions (besides access and
-// admin); else, for a worker identity, the roles that carry workflow.call. Anything else is ambiguous: not granted.
+// chooseClientRoles picks what a client is granted on its site: the overlay's [service_roles] for it, kept to the roles
+// the site's catalog has (so one overlay can name a role before and after a catalog renames it); else (none named, or
+// none of those in the catalog) the catalog role
+// named like the principal; else the catalog's only role that carries permissions (besides access and admin); else, for
+// a worker identity, the roles that carry the workflow permission. Anything else is ambiguous: not granted.
 func chooseClientRoles(c serviceClient, declared map[string][]string) roleChooser {
 	return func(site string, catalog map[string][]string) ([]string, string) {
 		if roles, ok := declared[c.Principal]; ok {
-			return roles, ""
+			var keep []string
+			for _, r := range roles {
+				if _, in := catalog[r]; in {
+					keep = append(keep, r)
+				}
+			}
+			if len(keep) > 0 {
+				return keep, ""
+			}
+			// none is in this catalog: the rules below decide, as for a client the overlay does not name
 		}
 		if _, ok := catalog[c.Principal]; ok {
 			return []string{c.Principal}, ""

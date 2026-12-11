@@ -269,19 +269,26 @@ func imageCatalogs(images map[string]string) map[string]official.Catalog {
 // roleChooser picks the catalog roles to grant on a site from its roles (code → permissions); "" or a reason when none.
 type roleChooser func(site string, catalog map[string][]string) ([]string, string)
 
-// workflowCallRoles are the roles that carry workflow.call: what a workflow worker needs on the apps it calls.
+// grantsWorkflowCall reports whether a permission lets a workflow worker call an app: workflow.call, or, since the
+// catalogs namespace their permissions (app core 0.2.0-rc.31), "<module>.workflow.execute".
+func grantsWorkflowCall(p string) bool {
+	return p == "workflow.call" || strings.HasSuffix(p, ".workflow.execute")
+}
+
+// workflowCallRoles are the roles that carry the workflow permission: what a workflow worker needs on the apps it calls.
 func workflowCallRoles(_ string, catalog map[string][]string) ([]string, string) {
 	var out []string
 	for code, perms := range catalog {
 		for _, p := range perms {
-			if p == "workflow.call" {
+			if grantsWorkflowCall(p) {
 				out = append(out, code)
+				break
 			}
 		}
 	}
 	sort.Strings(out)
 	if len(out) == 0 {
-		return nil, "no role of its catalog grants workflow.call"
+		return nil, "no role of its catalog grants workflow.call or <module>.workflow.execute"
 	}
 	return out, ""
 }
