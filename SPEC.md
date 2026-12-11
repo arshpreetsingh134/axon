@@ -1165,7 +1165,53 @@ the boot-time path needs a store handle this IAM build does not pass). So when t
 
 It then checks that the account has an administrator (a failure of the reference deploy after that is only noted, since the dev
 deploy redeploys everything), and makes `helix` reach the local Helix again (C.17). Every later deploy finds the administrator and
-skips this. The reference tool must be on `PATH`.
+skips this. The reference tool must be on `PATH` for an IAM older than `mycel_app_iam` 0.2.0-rc.31; from rc.31 on, the IAM
+makes the person its configuration names (`MYCEL_IAM_FIRST_ADMIN_EMAIL` and `_SUBJECT`) administrator at boot, and the reference
+tool is used only when that has not happened two minutes after the IAM's rollout (C.20).
 
 A licensed product (`[product.*]`, such as the cluster console) that is not ready after 2 minutes is reported and the deploy goes
 on: it runs only with its license.
+
+### C.20 Dev access: a dev namespace that survives catalog changes (axon extension)
+
+App core 0.2.0-rc.31 catalogs (label `io.mycel.module.access`) namespace their roles and permissions per app and list an API
+path once per HTTP method set. In the dev environment the deploy keeps the namespace usable across such changes:
+
+- **Pages keep their methods.** A page's `methods` is written to `applications.json` (omitted when the label has none).
+- **Catalog version.** A business catalog that declares pages is versioned like a platform catalog (C.10: roles, role
+  permissions and pages); one without pages keeps the roles-only version.
+- **First administrator.** See C.19: an rc.31 or later IAM makes it at boot; the deploy waits up to two minutes after the IAM's
+  rollout, then falls back to the reference tool.
+- **Grants of removed roles (orphans).** The IAM refuses every sign-in to an app while any grant (a person's, a team's or a
+  service principal's) holds a role the app's current catalog lacks (`role_not_in_catalog`), and its admin actions cannot end
+  such a grant. After the IAM's rollout the deploy reads every site's `orphans`; when there are any and `[dev_access]
+  reset_iam_on_orphans` is not false, it backs the IAM's database up (`pg_dump -Fc` to `~/.local/state/axon/<namespace>/
+  <db>-<time>.dump`), renames it `<db>_old_<time>` (never dropped), creates an empty `<db>`, restarts the IAM and waits for its
+  first administrator. Everything the deploy registers (applications, service principals and their grants, people through the
+  `post_deploy` hooks) is registered again by the same run.
+- **Service roles.** A workflow worker gets the roles carrying `workflow.call` or `<module>.workflow.execute`. `[service_roles]`
+  roles are kept to those the site's catalog has, so one overlay can name a role before and after a rename; when none is there
+  the other rules decide.
+- **`[dev_access] all_roles`.** After the `post_deploy` hooks, each login listed gets the roles of every site, within the
+  site's permission budget (`max_permissions`, default 20): an app's session carries one grant per permission and a
+  browser drops a session cookie over 4 KB (about 22 grants), so a login holding every permission of a large catalog
+  cannot sign in. The roles a login holds through a team stay; then, in order, the roles an earlier login was refused
+  (the IAM refuses approval roles to an account administrator, so listing the administrator first makes the next login
+  the checker of a maker/checker pair), the direct roles it holds, and the rest of the catalog are kept while the budget
+  allows. The deploy grants the missing ones and ends (`end_role`) the direct ones beyond the budget; a grant the IAM
+  refuses is reported. A login not yet in the account is reported and skipped.
+- **`[images]`** substitutions also apply to the members' images of a dev deploy (e.g. a newer IAM release candidate than the
+  pin).
+- **`[[local_build]] arg_commands`**: build args whose value is a command's standard output (run with `sh` in the cluster
+  directory), e.g. the access-catalog labels a manifest generates.
+- **`[[local_build]] always`**: the recipe's targets are built on every `--build`, even at their pin, for a local recipe
+  that makes a different image from the pipeline's (e.g. one with local access-catalog pages).
+- **Hosted apps not in the switcher** (workspace, rating, quote, claims ...): a dev render registers them with the IAM and
+  lists them as every member's delegation peers, so a screen can read from them on its user's behalf.
+- **`[forms_policy] people`**: Forms Policy grants for people, keyed by their verified email: `"<type>:<action>"` (every
+  resource of the type) or `"<type>:<id>:<action>"`. The grants are added after the `post_deploy` hooks, which may record
+  the tenant's first Forms Policy administrator. The grants route is tried under the Start module
+  (`/m/start/_definition/forms_policy/grants`) first, then at `/m/forms_policy/grants` (older Forms builds).
+
+None of this changes a deploy whose catalogs declare no pages and use the shared `access`/`admin` roles: the pages carry no
+`methods`, the versions stay roles-only, an older IAM keeps the reference-tool path, and there are no orphans to reset.

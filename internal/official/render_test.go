@@ -542,3 +542,40 @@ func TestRenderIAMConfigKeepsPageMethods(t *testing.T) {
 		t.Errorf("an older page gained a methods key: %s", b)
 	}
 }
+
+// A dev render also registers the hosted apps that are not in the switcher; other renders register the switcher only.
+func TestIAMAppsInADevRender(t *testing.T) {
+	in := renderFixture(t)
+	in.Desc.App = append(in.Desc.App, struct {
+		Name     string            `toml:"name"`
+		Kind     string            `toml:"kind"`
+		Host     string            `toml:"host"`
+		DB       string            `toml:"db"`
+		Temporal string            `toml:"temporal"`
+		Port     int               `toml:"port"`
+		Env      map[string]string `toml:"env"`
+	}{Name: "example.hidden.app", Host: "hidden"}, struct {
+		Name     string            `toml:"name"`
+		Kind     string            `toml:"kind"`
+		Host     string            `toml:"host"`
+		DB       string            `toml:"db"`
+		Temporal string            `toml:"temporal"`
+		Port     int               `toml:"port"`
+		Env      map[string]string `toml:"env"`
+	}{Name: "example.worker", Kind: "project"})
+	has := func(apps []SwitcherApp, id string) bool {
+		for _, a := range apps {
+			if a.App == id {
+				return true
+			}
+		}
+		return false
+	}
+	if has(iamApps(in), "example.hidden.app") {
+		t.Error("a non-dev render must register the switcher's apps only")
+	}
+	in.RegisterHostedApps = true
+	if !has(iamApps(in), "example.hidden.app") || has(iamApps(in), "example.worker") {
+		t.Errorf("dev render: %+v", iamApps(in))
+	}
+}

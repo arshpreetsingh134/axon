@@ -38,3 +38,17 @@ func TestCatalogVersionMatchesTheReferenceTool(t *testing.T) {
 		t.Errorf("catalogFor(workflow_manager): %s", got)
 	}
 }
+
+// A business catalog that declares pages (app core 0.2.0-rc.31 images) is versioned like a platform catalog: roles,
+// role permissions and pages. One without pages (older images) keeps the roles-only version.
+func TestBusinessCatalogWithPagesUsesTheFullVersion(t *testing.T) {
+	c := iamCatalog{Roles: []string{"shop-reader", "shop-clerk"}, RolePermissions: map[string][]string{"shop-reader": {"shop.order.read"}},
+		Pages: []iamPage{{Path: "/api/orders", Title: "Orders", Permission: "shop.order.read", Methods: []string{"GET"}}}}
+	if got, want := catalogVersion("shop", c), CatalogVersion(c.Roles, c.RolePermissions, c.Pages); got != want {
+		t.Errorf("with pages: %s, want %s", got, want)
+	}
+	c.Pages = nil
+	if got, want := catalogVersion("shop", c), businessCatalogVersion(c); got != want {
+		t.Errorf("without pages: %s, want %s", got, want)
+	}
+}

@@ -130,12 +130,21 @@ type Account struct {
 		ID       string `json:"id"`
 		Revision string `json:"revision"`
 	} `json:"account"`
-	People []struct {
-		ID     string `json:"id"`
-		Email  string `json:"email"`
-		Status string `json:"status"`
-	} `json:"people"`
-	Sites []string `json:"sites"`
+	People []Person `json:"people"`
+	Sites  []string `json:"sites"`
+}
+
+// Person is one person of the account view, with the roles they hold on each site.
+type Person struct {
+	ID     string `json:"id"`
+	Email  string `json:"email"`
+	Status string `json:"status"`
+	Role   string `json:"role"` // account role: account_security_admin, or none
+	Access []struct {
+		Site string `json:"site"`
+		Role string `json:"role"`
+		Via  string `json:"via"` // the team that gives it; "" for a direct grant
+	} `json:"access"`
 }
 
 // Account reads the signed-in administrator's account.
@@ -162,15 +171,25 @@ func (c *Client) Services() ([]Service, error) {
 	return out.ServiceAccounts, c.getJSON("/services?a="+url.QueryEscape(c.Account), &out)
 }
 
-// Site is one application's access view: its catalog roles and who holds them.
+// SiteRole is one role of a site's access view and who holds it.
+type SiteRole struct {
+	Code        string   `json:"code"`
+	Permissions []string `json:"permissions"`
+	People      []struct {
+		ID    string `json:"id"`
+		Email string `json:"email"`
+	} `json:"people"`
+	Teams []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"teams"`
+}
+
+// Site is one application's access view: its catalog roles and who holds them, and the orphans: roles a grant still
+// holds that the app's current catalog no longer has (IAM 0.2.0-rc.31 refuses every sign-in to the app while one is held).
 type Site struct {
-	Roles []struct {
-		Code        string   `json:"code"`
-		Permissions []string `json:"permissions"`
-		People      []struct {
-			ID string `json:"id"`
-		} `json:"people"`
-	} `json:"roles"`
+	Roles   []SiteRole `json:"roles"`
+	Orphans []SiteRole `json:"orphans"`
 }
 
 // ReadSite reads one application's access view.

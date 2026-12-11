@@ -176,6 +176,7 @@ func renderOfficial(m *descriptor.Model, l *official.Layout, e *envcfg.Env, env,
 			in.ServiceKeys = keys[0]
 		}
 		in.Scheme, in.PGDocker, in.ImageIDs = "http", true, true
+		in.RegisterHostedApps = true
 		in.FrontPort = fabricInt(desc, "traefik", "http")
 		in.PG = official.PG{Host: "host.docker.internal", Port: fabricInt(desc, "postgres", "port"), User: "mycel"}
 		if ov, err := envcfg.LoadOverrides(m.Dir, env); err == nil {
