@@ -91,6 +91,8 @@ func TestChooseClientRoles(t *testing.T) {
 		"rating-quote-client": {"rating.quote.call"}, "migration-rating-client": {"migration.rating.call"}}
 	middleware := map[string][]string{"access": nil, "admin": nil, "migration-enrichment-worker": {"migration.enrichment.call"}}
 	policy := map[string][]string{"access": nil, "admin": nil, "policy-renewal-worker": {"policy.renewal.workflow"}}
+	billingNS := map[string][]string{"billing-reader": {"billing.account.read"}, "billing-workflow-worker": {"billing.workflow.execute"},
+		"billing-renewal-client": {"billing.renewal.execute"}, "billing-quote-client": {"billing.payment.take"}}
 	cases := []struct {
 		name     string
 		c        serviceClient
@@ -103,6 +105,10 @@ func TestChooseClientRoles(t *testing.T) {
 		{"the only scoped role", serviceClient{Principal: "migration-middleware-worker", Worker: true}, nil, middleware, []string{"migration-enrichment-worker"}},
 		{"worker falls back to workflow.call", serviceClient{Principal: "rating-worker", Worker: true}, nil, rating, []string{"workflow-worker"}},
 		{"ambiguous app client is not granted", serviceClient{Principal: "workspace-rating-client"}, nil, rating, nil},
+		// namespaced catalogs (app core 0.2.0-rc.31): one overlay names the role before and after the rename
+		{"declared roles kept to the catalog", serviceClient{Principal: "workspace-billing-client"},
+			map[string][]string{"workspace-billing-client": {"workspace-renewal-client", "billing-renewal-client"}}, billingNS, []string{"billing-renewal-client"}},
+		{"worker falls back to <module>.workflow.execute", serviceClient{Principal: "billing-worker", Worker: true}, nil, billingNS, []string{"billing-workflow-worker"}},
 	}
 	for _, tc := range cases {
 		got, why := chooseClientRoles(tc.c, tc.declared)("site", tc.catalog)
@@ -216,4 +222,19 @@ func containsClient(cs []serviceClient, principal, site string) bool {
 		}
 	}
 	return false
+}
+
+// A declared role the site's catalog lacks is never granted (the IAM refuses the whole seed for one); the usual rules decide.
+func TestChooseClientRolesSkipsUnknownDeclaredRoles(t *testing.T) {
+	declared := map[string][]string{"quote-billing-client": {"quote-payment-client"}}
+	got, _ := chooseClientRoles(serviceClient{Principal: "quote-billing-client"}, declared)("site",
+		map[string][]string{"billing-quote-client": {"billing.payment.take"}})
+	if !reflect.DeepEqual(got, []string{"billing-quote-client"}) {
+		t.Fatalf("the only scoped role: got %v", got)
+	}
+	got, why := chooseClientRoles(serviceClient{Principal: "quote-billing-client"}, declared)("site",
+		map[string][]string{"billing-reader": {"billing.account.read"}, "billing-quote-client": {"billing.payment.take"}})
+	if got != nil || !strings.Contains(why, "service_roles") {
+		t.Fatalf("ambiguous: got %v (%q)", got, why)
+	}
 }

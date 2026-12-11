@@ -22,6 +22,8 @@ type localBuild struct {
 	Context    string
 	Contexts   map[string]string
 	Args       map[string]string
+	ArgCmds    map[string]string // build arg → command whose output is its value (run in Dir)
+	Dir        string            // the cluster directory the arg commands run in
 }
 
 // gitRunner answers git questions about a checkout; tests replace it.
@@ -133,6 +135,8 @@ func planLocalBuilds(recipes []descriptor.LocalBuild, mats []official.Materializ
 			why = "--rebuild"
 		case want[t]:
 			why = "--app"
+		case r.Always:
+			why = "the local recipe differs from the pipeline's ([[local_build]] always)"
 		default:
 			pin := pinned[mat.SourceMember]
 			if pin != "" && pin != head {
@@ -181,6 +185,12 @@ func planLocalBuilds(recipes []descriptor.LocalBuild, mats []official.Materializ
 		for k, v := range r.TargetArgs[t] {
 			b.Args[k] = expand(v, vars)
 		}
+		if len(r.ArgCommands) > 0 {
+			b.ArgCmds, b.Dir = map[string]string{}, cluster
+			for k, v := range r.ArgCommands {
+				b.ArgCmds[k] = expand(v, vars)
+			}
+		}
 		b.Stage = expand(r.Target, vars)
 		if st, ok := r.TargetStages[t]; ok {
 			b.Stage = expand(st, vars)
@@ -201,6 +211,11 @@ func buildLocal(builds []localBuild, noCache bool) (map[string]string, error) {
 		}
 	}()
 	for _, b := range builds {
+		if err := runArgCommands(&b); err != nil {
+			ui.Warn("%s did not build, so it keeps its pinned image: %v", b.Target, err)
+			failed = append(failed, b.Target)
+			continue
+		}
 		repo := "local/" + official.K8sName(b.Target)
 		args := []string{"build", "-f", b.Dockerfile, "-t", repo + ":build"}
 		if noCache {
@@ -235,6 +250,21 @@ func buildLocal(builds []localBuild, noCache bool) (map[string]string, error) {
 		images[b.Target] = tag
 	}
 	return images, nil
+}
+
+// runArgCommands fills the build args a recipe computes with commands ([[local_build]] arg_commands).
+func runArgCommands(b *localBuild) error {
+	if b.Args == nil {
+		b.Args = map[string]string{}
+	}
+	for _, k := range sortedKeys(b.ArgCmds) {
+		res, err := sh.Run(sh.Cmd{Name: "sh", Args: []string{"-c", b.ArgCmds[k]}, Dir: b.Dir, Timeout: 5 * time.Minute})
+		if err != nil {
+			return fmt.Errorf("build arg %s: %s: %w\n%s", k, b.ArgCmds[k], err, strings.TrimSpace(res.Stderr))
+		}
+		b.Args[k] = strings.TrimRight(res.Stdout, "\r\n")
+	}
+	return nil
 }
 
 func expand(s string, vars map[string]string) string {

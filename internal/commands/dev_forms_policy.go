@@ -30,26 +30,55 @@ func (g formsGrant) key() string {
 }
 
 // wantedFormsGrants expands the overlay's [forms_policy] grants. A service principal's Forms Policy subject is
-// "service:<client-id>", the subject its IAM token carries.
+// "service:<client-id>", the subject its IAM token carries; a person's is their verified email.
 func wantedFormsGrants(cfg *descriptor.FormsPolicyGrants) ([]formsGrant, error) {
 	var out []formsGrant
-	for principal, specs := range cfg.Grants {
+	expand := func(principal, subject string, specs []string, short bool) error {
 		for _, spec := range specs {
 			parts := strings.Split(spec, ":")
-			if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
-				return nil, fmt.Errorf("[forms_policy] grant %q of %s: want <resource_type>:<resource_id>:<action>", spec, principal)
+			if short && len(parts) == 2 {
+				parts = []string{parts[0], "*", parts[1]}
 			}
-			out = append(out, formsGrant{Tenant: cfg.Tenant, Principal: "service:" + principal,
-				ResourceType: parts[0], ResourceID: parts[1], Action: parts[2]})
+			if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+				return fmt.Errorf("[forms_policy] grant %q of %s: want <resource_type>:<resource_id>:<action>", spec, principal)
+			}
+			out = append(out, formsGrant{Tenant: cfg.Tenant, Principal: subject, ResourceType: parts[0], ResourceID: parts[1], Action: parts[2]})
+		}
+		return nil
+	}
+	for principal, specs := range cfg.Grants {
+		if err := expand(principal, "service:"+principal, specs, false); err != nil {
+			return nil, err
+		}
+	}
+	for email, specs := range cfg.People {
+		if err := expand(email, strings.ToLower(email), specs, true); err != nil {
+			return nil, err
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].key() < out[j].key() })
 	return out, nil
 }
 
+// formsPolicyRoutes are where Forms Policy's grants route has lived: composed under the Start module (current), and
+// its own module (older Forms builds).
+var formsPolicyRoutes = []string{"/m/start/_definition/forms_policy/grants", "/m/forms_policy/grants"}
+
 // formsPolicyCall sends one request to the Forms Policy grants route as the signed-in deploy actor.
 func formsPolicyCall(c *iamadmin.Client, origin, method, tenant string, body any) (int, []byte, error) {
-	target := strings.TrimRight(origin, "/") + "/m/forms_policy/grants"
+	var st int
+	var b []byte
+	var err error
+	for _, route := range formsPolicyRoutes {
+		if st, b, err = formsPolicyCallAt(c, origin, route, method, tenant, body); err != nil || st != http.StatusNotFound {
+			return st, b, err
+		}
+	}
+	return st, b, err
+}
+
+func formsPolicyCallAt(c *iamadmin.Client, origin, route, method, tenant string, body any) (int, []byte, error) {
+	target := strings.TrimRight(origin, "/") + route
 	var rd io.Reader
 	if method == http.MethodGet {
 		target += "?" + url.Values{"tenant": {tenant}}.Encode()
@@ -80,7 +109,7 @@ func formsPolicyCall(c *iamadmin.Client, origin, method, tenant string, body any
 // missing ones. The deploy actor must hold policy_grant admin in the tenant. Nothing here fails the deploy: a refusal
 // is reported with what to do.
 func provisionFormsPolicy(cfg *descriptor.FormsPolicyGrants, origins map[string]string, iamOrigin, actor, password string) {
-	if cfg == nil || len(cfg.Grants) == 0 {
+	if cfg == nil || len(cfg.Grants)+len(cfg.People) == 0 {
 		return
 	}
 	ui.Step("Forms Policy grants (tenant %s)", cfg.Tenant)

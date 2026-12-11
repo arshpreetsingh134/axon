@@ -176,6 +176,7 @@ func renderOfficial(m *descriptor.Model, l *official.Layout, e *envcfg.Env, env,
 			in.ServiceKeys = keys[0]
 		}
 		in.Scheme, in.PGDocker, in.ImageIDs = "http", true, true
+		in.RegisterHostedApps = true
 		in.FrontPort = fabricInt(desc, "traefik", "http")
 		in.PG = official.PG{Host: "host.docker.internal", Port: fabricInt(desc, "postgres", "port"), User: "mycel"}
 		if ov, err := envcfg.LoadOverrides(m.Dir, env); err == nil {
@@ -183,8 +184,10 @@ func renderOfficial(m *descriptor.Model, l *official.Layout, e *envcfg.Env, env,
 		}
 		traefikSvc = "traefik"
 		in.Entrypoints, in.NoPullSecret = "web", true
+		substImages(m, in.Images)
 		if !offline {
 			devRuntime(ctx, e.Namespace, in, desc, latestReleaseModules(m))
+			substImages(m, in.Images)
 			// the catalogs of every member, the platform apps' included, once devRuntime has chosen their images
 			in.Catalogs = imageCatalogs(in.Images)
 			// the hosts' public proof keys, from the proof-key Secrets (a deploy has created any that were missing)
@@ -278,6 +281,17 @@ func renderOfficial(m *descriptor.Model, l *official.Layout, e *envcfg.Env, env,
 }
 
 // fabricInt reads [fabric.<name>] <key> as an int (0 when absent).
+// substImages applies the [images] substitutions to the members' images of a dev deploy, as they already apply to its
+// fabric and core images: a pinned image can be swapped locally (e.g. a newer IAM release candidate) without a pin change.
+func substImages(m *descriptor.Model, images map[string]string) {
+	for k, v := range images {
+		if s := m.SubstImage(v); s != v {
+			ui.Sub("%s: %s (substituted under [images])", k, s)
+			images[k] = s
+		}
+	}
+}
+
 func fabricInt(d *official.Descriptor, name, key string) int {
 	if t, ok := d.Fabric[name].(map[string]any); ok {
 		switch v := t[key].(type) {

@@ -56,6 +56,35 @@ type Overlay struct {
 	FormsPolicy *FormsPolicyGrants `toml:"forms_policy"`
 	// Helix places the local Helix storage engine a dev namespace's `helix` name points at (SPEC.md Appendix C.17).
 	Helix HelixConfig `toml:"helix"`
+	// DevAccess keeps a dev namespace usable whatever the catalogs call their roles (SPEC.md Appendix C.20).
+	DevAccess DevAccessConfig `toml:"dev_access"`
+}
+
+// DevAccessConfig is the overlay's [dev_access] (dev environment only).
+type DevAccessConfig struct {
+	// AllRoles are logins (e-mails) granted every role of every app's catalog after each deploy, whatever the roles are
+	// called; roles they already hold, directly or through a team, are left as they are.
+	AllRoles []string `toml:"all_roles"`
+	// ResetIAMOnOrphans (default true): when a grant holds a role an app's catalog no longer has (which makes the IAM
+	// refuse every sign-in to that app, and which its admin actions cannot end), the IAM's database is backed up and
+	// emptied, and the IAM starts afresh; the deploy then registers everything again.
+	ResetIAMOnOrphans *bool `toml:"reset_iam_on_orphans"`
+	// MaxPermissions caps the permissions a login gets on one app (default 20): an app's session carries one grant per
+	// permission and a browser drops a session cookie over 4 KB, so a larger set cannot sign in. 0 means the default.
+	MaxPermissions int `toml:"max_permissions"`
+}
+
+// ResetsIAMOnOrphans reports [dev_access] reset_iam_on_orphans (default true).
+// PermissionBudget is max_permissions, or 20.
+func (d DevAccessConfig) PermissionBudget() int {
+	if d.MaxPermissions > 0 {
+		return d.MaxPermissions
+	}
+	return 20
+}
+
+func (d DevAccessConfig) ResetsIAMOnOrphans() bool {
+	return d.ResetIAMOnOrphans == nil || *d.ResetIAMOnOrphans
 }
 
 // HelixConfig is the overlay's [helix]. Every field has a default, so the table is optional.
@@ -72,6 +101,9 @@ type FormsPolicyGrants struct {
 	App    string              `toml:"app"`
 	Tenant string              `toml:"tenant"`
 	Grants map[string][]string `toml:"grants"`
+	// People are grants for people, keyed by their verified email (Forms Policy's principal for a person):
+	// "<resource_type>:<action>" (every resource of the type) or "<resource_type>:<resource_id>:<action>".
+	People map[string][]string `toml:"people"`
 }
 
 // LocalBuild is one [[local_build]] recipe of the overlay: how the pipeline builds the images of some image-backed
@@ -89,7 +121,13 @@ type LocalBuild struct {
 	Contexts     map[string]string            `toml:"contexts"`      // named build contexts (--build-context name=dir)
 	Args         map[string]string            `toml:"args"`          // build args for every target
 	TargetArgs   map[string]map[string]string `toml:"target_args"`   // build args for one target (win over args)
-	Watch        []string                     `toml:"watch"`         // more directories whose uncommitted changes call for a rebuild
+	// ArgCommands are build args whose value is a command's standard output (trailing newline removed), run with sh in
+	// the cluster directory before the build, e.g. an access catalog generated from a manifest; they win over args.
+	ArgCommands map[string]string `toml:"arg_commands"`
+	// Always builds the recipe's targets on every --build, even when the checkout is at its pin: for a local recipe that
+	// differs from the pipeline's (e.g. local access-catalog pages), whose image the pinned one is not.
+	Always bool     `toml:"always"`
+	Watch  []string `toml:"watch"` // more directories whose uncommitted changes call for a rebuild
 }
 
 // OverlayName is the overlay file name inside the infra dir.

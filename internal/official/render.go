@@ -52,6 +52,8 @@ type RenderInput struct {
 	IAMFirstAdminSubject string
 	IAMConfigHash        string
 	Desc                 *Descriptor
+	// RegisterHostedApps (dev): the IAM configuration also registers every [[app]] with a host that is not in the switcher.
+	RegisterHostedApps bool
 	// Catalogs are access catalogs read from the members' images (label io.mycel.module.access, dev profile); a member
 	// without one keeps the observed default (catalogFor).
 	Catalogs map[string]Catalog
@@ -331,14 +333,16 @@ func RenderAppCore(in *RenderInput) (objs, shadow []Object, skipped []string) {
 		N := K8sName(name)
 		dashed := strings.TrimPrefix(N, "app-")
 
-		// delegation targets: every other switcher app
+		// delegation targets: every other switcher app; in a dev render (RegisterHostedApps) every other hosted app the
+		// IAM registers as well (workspace, rating, quote, claims ...), so a screen can read from an app the switcher
+		// does not list on its user's behalf
 		type peer struct {
 			App      string `json:"app"`
 			ClientID string `json:"client_id"`
 			Origin   string `json:"origin"`
 		}
 		var peers []peer
-		for _, p := range apps {
+		for _, p := range iamApps(in) {
 			if p.App != name {
 				peers = append(peers, peer{App: p.App, ClientID: p.App, Origin: fmt.Sprintf("http://%s.%s.svc:9080", K8sName(p.App), in.Namespace)})
 			}

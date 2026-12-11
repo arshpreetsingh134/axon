@@ -318,23 +318,38 @@ func runPipelineDevDeploy(c *cli.Ctx, m *descriptor.Model, l *official.Layout, e
 		}
 	}
 
-	if len(ids) > 0 || len(clients) > 0 {
-		actor, password := "", ""
-		if con := m.C.Fabric.Console; con != nil {
-			actor, password = con.PushActor, con.PushPassword
+	actor, password := "", ""
+	if con := m.C.Fabric.Console; con != nil {
+		actor, password = con.PushActor, con.PushPassword
+	}
+	if r.dev {
+		// the first administrator (made at boot, or by the reference tool) and no grant of a removed role (C.20)
+		if err := settleIAM(m, l, desc, e.Name, ctx, e.Namespace, r.iamOrigin, actor, password); err != nil {
+			return err
 		}
+	}
+	if len(ids) > 0 || len(clients) > 0 {
 		if err := provisionIdentities(ids, r.iamOrigin, actor, password, ctx, e.Namespace); err != nil {
 			return fmt.Errorf("workflow clients: %w", err)
 		}
 		if err := provisionClients(clients, m.Overlay.ServiceRoles, r.iamOrigin, r.iamOrigin, actor, password, ctx, e.Namespace); err != nil {
 			return fmt.Errorf("service clients: %w", err)
 		}
-		provisionFormsPolicy(m.Overlay.FormsPolicy, r.origins, r.iamOrigin, actor, password)
 	}
 
 	if !c.Bool("no-hooks") {
 		if err := deploy.RunStage(m, hookVars, "post_deploy", false); err != nil {
 			return err
+		}
+	}
+	if len(ids) > 0 || len(clients) > 0 {
+		// after the hooks, which may record the tenant's first Forms Policy administrator (the deploy actor)
+		provisionFormsPolicy(m.Overlay.FormsPolicy, r.origins, r.iamOrigin, actor, password)
+	}
+	if r.dev {
+		// after the hooks, which invite the dev logins: every role of every app for [dev_access] all_roles (C.20)
+		if err := grantDevAccess(m.Overlay.DevAccess, r.iamOrigin, actor, password); err != nil {
+			ui.Warn("dev access: %v", err)
 		}
 	}
 	ui.OK("%s is deployed: release %s, %d object(s) applied, %d rolled out", e.Name, r.version, len(apply), len(rolled))

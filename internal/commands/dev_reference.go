@@ -65,10 +65,22 @@ func ensureFirstAdministrator(m *descriptor.Model, l *official.Layout, desc *off
 	if admins > 0 {
 		return false, nil
 	}
+	if img := iamImage(m, l, desc); iamBootsFirstAdmin(img) {
+		// this IAM makes its configured first administrator at boot (C.20): settleIAM checks it after the rollout
+		ui.Note("the cluster IAM has no administrator yet (%s): %s makes admin@%s.com one at boot", or(state, "new"), img, m.C.Name)
+		return false, nil
+	}
 	if dry {
 		ui.Sub("would run the reference tool's deploy once: the cluster IAM has no administrator yet (%s)", or(state, "new"))
 		return false, nil
 	}
+	return runReferenceFirstAdministrator(m, l, desc, envName, ctx, ns)
+}
+
+// runReferenceFirstAdministrator runs the reference tool's deploy once to make the cluster IAM's first administrator.
+func runReferenceFirstAdministrator(m *descriptor.Model, l *official.Layout, desc *official.Descriptor, envName, ctx, ns string) (ran bool, err error) {
+	_, db := iamApp(desc)
+	container := descriptor.Slug(m.C.Name) + "-postgres"
 	mycel, err := exec.LookPath("mycel")
 	if err != nil {
 		return false, fmt.Errorf("the cluster IAM has no administrator yet, and only the reference tool's deploy can make one: install mycel (it is not on PATH) and run again")
@@ -107,7 +119,7 @@ func ensureFirstAdministrator(m *descriptor.Model, l *official.Layout, desc *off
 	runErr := cmd.Run()
 	logf.Close()
 
-	_, admins, err = iamAdmins(container, db)
+	_, admins, err := iamAdmins(container, db)
 	if err != nil {
 		return true, fmt.Errorf("read the IAM's administrators: %w", err)
 	}

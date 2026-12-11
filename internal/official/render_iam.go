@@ -72,10 +72,13 @@ type iamTeam struct {
 	Roles []string `json:"roles"`
 }
 
+// iamPage is one page of an access catalog. Methods (app core 0.2.0-rc.31) scopes an API page to its HTTP methods, so one
+// path may be listed once per method set; a page without it (older images) is written, and versioned, exactly as before.
 type iamPage struct {
-	Path       string `json:"path"`
-	Title      string `json:"title"`
-	Permission string `json:"permission"`
+	Path       string   `json:"path"`
+	Title      string   `json:"title"`
+	Permission string   `json:"permission"`
+	Methods    []string `json:"methods,omitempty"`
 }
 
 // Catalog is an access catalog a module image declares (label io.mycel.module.access).
@@ -123,8 +126,10 @@ func catalogFor(token string) iamCatalog {
 				"admin":    {"workflow_manager.read", "workflow_manager.operate", "workflow_manager.cancel"},
 				"operator": {"workflow_manager.read", "workflow_manager.operate"},
 				"viewer":   {"workflow_manager.read"}},
-			Pages: []iamPage{{"/", "Workflows", "workflow_manager.read"}, {"/api/workflows", "Start a workflow", "workflow_manager.operate"},
-				{"/api/workflow/signal", "Signal a workflow", "workflow_manager.operate"}, {"/api/workflow/cancel", "Cancel a workflow", "workflow_manager.cancel"}},
+			Pages: []iamPage{{Path: "/", Title: "Workflows", Permission: "workflow_manager.read"},
+				{Path: "/api/workflows", Title: "Start a workflow", Permission: "workflow_manager.operate"},
+				{Path: "/api/workflow/signal", Title: "Signal a workflow", Permission: "workflow_manager.operate"},
+				{Path: "/api/workflow/cancel", Title: "Cancel a workflow", Permission: "workflow_manager.cancel"}},
 			Teams: []iamTeam{{"viewers", []string{"viewer"}}, {"operators", []string{"operator"}}, {"administrators", []string{"admin"}}}}
 	}
 	return iamCatalog{Roles: []string{"access", "admin"}, Teams: []iamTeam{{"access", []string{"access"}}, {"administrators", []string{"admin"}}}}
@@ -169,13 +174,39 @@ func businessCatalogVersion(c iamCatalog) string {
 	return "r" + hex.EncodeToString(h[:])[:12]
 }
 
-// catalogVersion is a catalog's version: the reference tool's form for the platform modules, the business form otherwise.
+// catalogVersion is a catalog's version: the reference tool's form for the platform modules and for a business catalog
+// that declares pages (app core 0.2.0-rc.31 business images, whose sessions IAM 0.2.0-rc.31 accepts under this form,
+// verified on a dev cluster 2026-12-11), the business form otherwise (older images, whose catalogs declare no pages).
 func catalogVersion(tok string, c iamCatalog) string {
 	switch tok {
 	case "mycel_iam", "kpi", "clc", "workflow_manager":
 		return CatalogVersion(c.Roles, c.RolePermissions, c.Pages)
 	}
+	if len(c.Pages) > 0 {
+		return CatalogVersion(c.Roles, c.RolePermissions, c.Pages)
+	}
 	return businessCatalogVersion(c)
+}
+
+// iamApps are the applications the IAM configuration registers: the switcher's apps, and in a dev render
+// (RegisterHostedApps) every other [[app]] with a host as well (e.g. apps reached only by other apps or by a direct
+// link), which a new IAM would otherwise not know.
+func iamApps(in *RenderInput) []SwitcherApp {
+	out := append([]SwitcherApp{}, in.Desc.Switcher.App...)
+	if !in.RegisterHostedApps {
+		return out
+	}
+	seen := map[string]bool{}
+	for _, s := range out {
+		seen[s.App] = true
+	}
+	for _, a := range in.Desc.App {
+		if a.Host != "" && a.Kind != "project" && !seen[a.Name] {
+			seen[a.Name] = true
+			out = append(out, SwitcherApp{App: a.Name})
+		}
+	}
+	return out
 }
 
 // rawToken is a member's module token as declared (underscores kept).
@@ -237,7 +268,7 @@ func RenderIAMConfig(in *RenderInput, people []DemoPerson, realm, client string,
 	}
 	var apps []app
 	declared := map[string]bool{}
-	for _, s := range in.Desc.Switcher.App {
+	for _, s := range iamApps(in) {
 		host, _, _, _, _ := in.Desc.appEntry(s.App)
 		tok := rawToken(in, s.App)
 		c := catalogFor(tok)
