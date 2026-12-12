@@ -72,6 +72,9 @@ type DevAccessConfig struct {
 	// MaxPermissions caps the permissions a login gets on one app (default 20): an app's session carries one grant per
 	// permission and a browser drops a session cookie over 4 KB, so a larger set cannot sign in. 0 means the default.
 	MaxPermissions int `toml:"max_permissions"`
+	// SkipRoles are role codes the all_roles logins never get (a direct grant of one is ended): a role that takes rights away,
+	// such as a read-only auditor role an app enforces over every other role it holds. Roles held through a team are left alone.
+	SkipRoles []string `toml:"skip_roles"`
 }
 
 // ResetsIAMOnOrphans reports [dev_access] reset_iam_on_orphans (default true).

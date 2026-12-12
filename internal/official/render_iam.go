@@ -1,6 +1,7 @@
 package official
 
 import (
+	"axon/internal/descriptor"
 	"bytes"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -192,7 +193,12 @@ func catalogVersion(tok string, c iamCatalog) string {
 // (RegisterHostedApps) every other [[app]] with a host as well (e.g. apps reached only by other apps or by a direct
 // link), which a new IAM would otherwise not know.
 func iamApps(in *RenderInput) []SwitcherApp {
-	out := append([]SwitcherApp{}, in.Desc.Switcher.App...)
+	var out []SwitcherApp
+	for _, s := range in.Desc.Switcher.App {
+		if !moduleLessApex(in, s.App) {
+			out = append(out, s)
+		}
+	}
 	if !in.RegisterHostedApps {
 		return out
 	}
@@ -201,12 +207,20 @@ func iamApps(in *RenderInput) []SwitcherApp {
 		seen[s.App] = true
 	}
 	for _, a := range in.Desc.App {
-		if a.Host != "" && a.Kind != "project" && !seen[a.Name] {
+		if a.Host != "" && a.Kind != "project" && !seen[a.Name] && !moduleLessApex(in, a.Name) {
 			seen[a.Name] = true
 			out = append(out, SwitcherApp{App: a.Name})
 		}
 	}
 	return out
+}
+
+// moduleLessApex says a member is a home app served at the apex ("@") with no module: it has no product for an IAM binding, and the IAM
+// refuses a binding that does not name a product and a catalog version (holding every application back), so it is not registered, nor
+// its teams.
+func moduleLessApex(in *RenderInput, member string) bool {
+	host, _, _, _, ok := in.Desc.appEntry(member)
+	return ok && host == descriptor.ApexHost && rawToken(in, member) == ""
 }
 
 // rawToken is a member's module token as declared (underscores kept).
