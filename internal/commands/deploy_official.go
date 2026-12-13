@@ -92,6 +92,12 @@ func runPipelineDevDeploy(c *cli.Ctx, m *descriptor.Model, l *official.Layout, e
 		if err != nil {
 			return err
 		}
+		// the pre_build hooks first (they may link the checkouts into place or write the recipes' Dockerfiles), as the
+		// classic deploy and the release run them; a dry run lists them
+		pre := deploy.HookVars{Env: e.Name, Target: "k8s", Namespace: e.Namespace, KubeContext: ctx}
+		if err := deploy.RunStage(m, pre, "pre_build", dry); err != nil {
+			return err
+		}
 		recipes := localRecipes(m.Overlay.LocalBuild, m.Dir, m.Root, l)
 		if len(recipes) == 0 {
 			return cli.Usage("%s --build: no build recipe: neither a GitHub build workflow nor a [[local_build]] recipe builds a member (SPEC.md Appendix C.12)", c.Verb.Name)
