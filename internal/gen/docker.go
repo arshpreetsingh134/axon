@@ -75,8 +75,8 @@ func Hosts(m *descriptor.Model, products bool) []string {
 	d := c.DomainOrDefault()
 	set := map[string]bool{}
 	for _, a := range m.Apps {
-		if h := RouteHost(c, a.Decl); h != "" {
-			set[h+"."+d] = true
+		if h := RouteHost(c, a.Decl); h != "" && !descriptor.LoopbackName(descriptor.FQDN(h, d)) {
+			set[descriptor.FQDN(h, d)] = true
 		}
 	}
 	if c.Fabric.Keycloak != nil {
@@ -91,7 +91,7 @@ func Hosts(m *descriptor.Model, products bool) []string {
 	if products {
 		for _, p := range c.Product {
 			if p.Host != "" {
-				set[p.Host+"."+d] = true
+				set[descriptor.FQDN(p.Host, d)] = true
 			}
 		}
 	}
@@ -127,7 +127,7 @@ func Routes(in *Input, products bool) []Route {
 				port = 8090
 			}
 		}
-		rs = append(rs, Route{Name: h, Host: h + "." + d, Upstream: fmt.Sprintf("http://%s:%d", descriptor.CoreName(a.Decl.Name), port)})
+		rs = append(rs, Route{Name: descriptor.HostLabel(h), Host: descriptor.FQDN(h, d), Upstream: fmt.Sprintf("http://%s:%d", descriptor.CoreName(a.Decl.Name), port)})
 	}
 	if c.Fabric.Keycloak != nil {
 		rs = append(rs, Route{Name: "keycloak", Host: "keycloak." + d, Upstream: "http://keycloak:8080"})
@@ -142,7 +142,7 @@ func Routes(in *Input, products bool) []Route {
 		for _, name := range sortedProducts(c) {
 			p := c.Product[name]
 			if p.Host != "" && p.Image != "" {
-				rs = append(rs, Route{Name: "product-" + name, Host: p.Host + "." + d, Upstream: fmt.Sprintf("http://%s:9080", descriptor.CoreName(productApp(name, p)))})
+				rs = append(rs, Route{Name: "product-" + name, Host: descriptor.FQDN(p.Host, d), Upstream: fmt.Sprintf("http://%s:9080", descriptor.CoreName(productApp(name, p)))})
 			}
 		}
 	}

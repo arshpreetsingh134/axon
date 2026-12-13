@@ -303,6 +303,29 @@ func (c *Cluster) HTTPPort() int {
 }
 
 // DomainOrDefault returns the routing domain.
+// ApexHost is the host of an app served at the bare domain (a cluster's home app: host = "@").
+const ApexHost = "@"
+
+// FQDN is a host's name under the domain: the bare domain for the apex host "@", else <host>.<domain>.
+func FQDN(host, domain string) string {
+	if host == ApexHost {
+		return domain
+	}
+	return host + "." + domain
+}
+
+// HostLabel is a host used as a name (a route, a router): "apex" for "@", which Traefik reads as a provider separator.
+func HostLabel(host string) string {
+	if host == ApexHost {
+		return "apex"
+	}
+	return host
+}
+
+// LoopbackName says a front-door name must not be mapped to the front door inside a pod: "localhost" (the apex of a
+// localhost domain) is every pod's own loopback.
+func LoopbackName(fqdn string) bool { return fqdn == "localhost" }
+
 func (c *Cluster) DomainOrDefault() string {
 	if c.Domain == "" {
 		return "localhost"

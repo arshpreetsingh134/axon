@@ -672,6 +672,16 @@ SOURCE_REVISION = "{commit}"
 BUILD_LDFLAGS = "-X main.flag=1"
 ```
 
+A mycel app can also take its look from a cluster UX pack: give the recipe the kit builder image of the
+members' app core release and, per member, the pack directory. axon compiles the kit from the pack after
+the build and puts it in the image's `/shell/kit/`, as mycel's release does:
+
+```toml
+kit_builder = "ghcr.io/mycelpf/mycel_app_core_kit_builder:0.2.0-rc.31"
+[local_build.ux_pack]
+"shop.app.orders" = "theme"                           # built on every --build, with this pack's kit
+```
+
 ```bash
 axon up --build --dry-run                   # which members would be built, and why
 axon up --build                             # build what changed, deploy it, keep the pins for the rest
@@ -685,7 +695,8 @@ it has uncommitted changes under its source path or a `watch` directory. Content
 a checkout on `develop` holding the same change `main` merged is at its pin. A checkout whose content
 differs but is behind or beside its pin keeps the pinned image, so `--build` never deploys older code
 than the pipeline's; `--app` builds it anyway. Images are tagged `local/<member>:<12 hex of the image ID>`,
-so an unchanged build rolls nothing. `--module` doesn't apply: each member is one image.
+so an unchanged build rolls nothing. A member whose build fails keeps the local build it runs now (or its
+pin, if it runs none), never an older pin. `--module` doesn't apply: each member is one image.
 
 The dev profile (SPEC.md Appendix C.11) serves plain HTTP on the front door's port, uses the local
 Postgres container, and applies `environments/dev.overrides.toml` last, to workers too. A member that

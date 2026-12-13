@@ -72,6 +72,9 @@ type DevAccessConfig struct {
 	// MaxPermissions caps the permissions a login gets on one app (default 20): an app's session carries one grant per
 	// permission and a browser drops a session cookie over 4 KB, so a larger set cannot sign in. 0 means the default.
 	MaxPermissions int `toml:"max_permissions"`
+	// SkipRoles are role codes the all_roles logins never get (a direct grant of one is ended): a role that takes rights away,
+	// such as a read-only auditor role an app enforces over every other role it holds. Roles held through a team are left alone.
+	SkipRoles []string `toml:"skip_roles"`
 }
 
 // ResetsIAMOnOrphans reports [dev_access] reset_iam_on_orphans (default true).
@@ -128,6 +131,13 @@ type LocalBuild struct {
 	// differs from the pipeline's (e.g. local access-catalog pages), whose image the pinned one is not.
 	Always bool     `toml:"always"`
 	Watch  []string `toml:"watch"` // more directories whose uncommitted changes call for a rebuild
+	// UXPack layers a mycel cluster UX pack into one member's image (member → pack directory): after the build the kit
+	// is compiled from the pack with KitBuilder and replaces the image's /shell/kit/, as mycel's release does for a
+	// cluster's ux_pack. Such a member is built on every --build: its pinned image has no pack.
+	UXPack map[string]string `toml:"ux_pack"`
+	// KitBuilder is mycel's kit builder image for the members' app core release, e.g.
+	// ghcr.io/mycelpf/mycel_app_core_kit_builder:0.2.0-rc.31 (required with ux_pack).
+	KitBuilder string `toml:"kit_builder"`
 }
 
 // OverlayName is the overlay file name inside the infra dir.

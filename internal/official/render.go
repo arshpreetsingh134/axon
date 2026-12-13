@@ -1,6 +1,7 @@
 package official
 
 import (
+	"axon/internal/descriptor"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -190,7 +191,7 @@ func (l *Layout) MemberMeta() (titles map[string]string, tokens map[string][]str
 func (in *RenderInput) URL(host string) string { return in.url(host) }
 
 func (in *RenderInput) url(host string) string {
-	u := or(in.Scheme, "https") + "://" + host + "." + in.Domain
+	u := or(in.Scheme, "https") + "://" + descriptor.FQDN(host, in.Domain)
 	if in.FrontPort != 0 {
 		u += fmt.Sprintf(":%d", in.FrontPort)
 	}
@@ -260,8 +261,8 @@ func (d *Descriptor) appEntry(name string) (host, db, kind string, env map[strin
 func (in *RenderInput) hosts() []string {
 	out := []string{"keycloak." + in.Domain}
 	for _, a := range in.Desc.App {
-		if a.Host != "" {
-			out = append(out, a.Host+"."+in.Domain)
+		if fq := descriptor.FQDN(a.Host, in.Domain); a.Host != "" && !descriptor.LoopbackName(fq) {
+			out = append(out, fq)
 		}
 	}
 	inSwitcher := map[string]bool{}
@@ -271,7 +272,7 @@ func (in *RenderInput) hosts() []string {
 	var ps []string
 	for _, p := range in.Desc.Product {
 		if p.Host != "" && inSwitcher[p.App] { // a storage engine has a host but is not behind the front door
-			ps = append(ps, p.Host+"."+in.Domain)
+			ps = append(ps, descriptor.FQDN(p.Host, in.Domain))
 		}
 	}
 	sort.Strings(ps)
@@ -364,7 +365,7 @@ func RenderAppCore(in *RenderInput) (objs, shadow []Object, skipped []string) {
 				"metadata": map[string]any{"annotations": map[string]any{"traefik.ingress.kubernetes.io/router.entrypoints": "web,websecure"},
 					"name": N + "-ingress", "namespace": in.Namespace},
 				"spec": map[string]any{"ingressClassName": in.IngressClass, "rules": []any{map[string]any{
-					"host": host + "." + in.Domain,
+					"host": descriptor.FQDN(host, in.Domain),
 					"http": map[string]any{"paths": []any{map[string]any{
 						"backend":  map[string]any{"service": map[string]any{"name": N, "port": map[string]any{"number": 9080}}},
 						"path":     "/",
@@ -609,7 +610,7 @@ func ingress(in *RenderInput, N, host, token string, platform bool) Object {
 		"metadata": map[string]any{"annotations": map[string]any{"traefik.ingress.kubernetes.io/router.entrypoints": or(in.Entrypoints, "web,websecure")},
 			"name": N + "-ingress", "namespace": in.Namespace},
 		"spec": map[string]any{"ingressClassName": in.IngressClass, "rules": []any{map[string]any{
-			"host": host + "." + in.Domain, "http": map[string]any{"paths": paths}}}}}
+			"host": descriptor.FQDN(host, in.Domain), "http": map[string]any{"paths": paths}}}}}
 }
 
 func envVal(k, v string) map[string]any { return map[string]any{"name": k, "value": v} }

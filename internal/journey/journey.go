@@ -3,6 +3,7 @@
 package journey
 
 import (
+	"axon/internal/descriptor"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -330,12 +331,12 @@ type Probe struct {
 
 // ProbeSystem GETs /api/system on a cored app and checks its modules are SERVING.
 func (r *Runner) ProbeSystem(app, host string) Probe {
-	p := Probe{App: app, Kind: "core", URL: fmt.Sprintf("http://%s.%s:%d/api/system", host, r.Domain, r.Port)}
+	p := Probe{App: app, Kind: "core", URL: fmt.Sprintf("http://%s:%d/api/system", descriptor.FQDN(host, r.Domain), r.Port)}
 	if r.Client == nil {
 		r.Client = &http.Client{Timeout: 10 * time.Second}
 	}
 	req, _ := http.NewRequest("GET", fmt.Sprintf("http://127.0.0.1:%d/api/system", r.Port), nil)
-	req.Host = host + "." + r.Domain
+	req.Host = descriptor.FQDN(host, r.Domain)
 	resp, err := r.Client.Do(req)
 	if err != nil {
 		return p

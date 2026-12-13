@@ -323,7 +323,7 @@ func grantDevAccess(cfg descriptor.DevAccessConfig, iamOrigin, actor, password s
 					viaTeam[a.Role] = true
 				}
 			}
-			want, left := devRolePlan(s.Roles, viaTeam, direct, refusedEarlier[site], budget)
+			want, left := devRolePlan(withoutRoles(s.Roles, cfg.SkipRoles), viaTeam, direct, refusedEarlier[site], budget)
 			for _, r := range left {
 				over = append(over, site+" "+r)
 			}
@@ -357,6 +357,26 @@ func grantDevAccess(cfg descriptor.DevAccessConfig, iamOrigin, actor, password s
 		}
 	}
 	return nil
+}
+
+// withoutRoles is a site's roles less the [dev_access] skip_roles.
+func withoutRoles(roles []iamadmin.SiteRole, skip []string) []iamadmin.SiteRole {
+	if len(skip) == 0 {
+		return roles
+	}
+	out := make([]iamadmin.SiteRole, 0, len(roles))
+	for _, r := range roles {
+		keep := true
+		for _, s := range skip {
+			if strings.EqualFold(strings.TrimSpace(s), r.Code) {
+				keep = false
+			}
+		}
+		if keep {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // endDirectRoles ends the direct roles a login holds on a site beyond keep: an IAM grant only adds roles.
