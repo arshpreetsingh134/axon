@@ -224,3 +224,34 @@ func TestRealGitContainsMainsMergeOfDevelop(t *testing.T) {
 		t.Fatal("a hotfix only on main must not count as contained")
 	}
 }
+
+func TestLocalBuildsLayerAUXPackOverOneMember(t *testing.T) {
+	r, m, l, tk := fixture()
+	r[0].UXPack = map[string]string{"p.app.rating": "theme-rating"}
+	r[0].KitBuilder = "ghcr.io/x/kit_builder:0.2.0-rc.31"
+	// both members are at their pin: only the one with a pack is built, to layer it
+	g := fakeGit{heads: map[string]string{"/w/repos/p.app": pinA, "/w/repos/p.wfc": pinA}}
+	bs, _, err := planLocalBuilds(r, m, l, tk, "/w", "/w/cluster", nil, false, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if targets(bs) != "p.app.rating" {
+		t.Fatalf("builds %s", targets(bs))
+	}
+	if bs[0].UXPack != "/w/cluster/theme-rating" || bs[0].KitBuilder != "ghcr.io/x/kit_builder:0.2.0-rc.31" || !strings.Contains(bs[0].Why, "ux_pack") {
+		t.Fatalf("rating build %+v", bs[0])
+	}
+	r[0].KitBuilder = ""
+	if _, _, err := planLocalBuilds(r, m, l, tk, "/w", "/w/cluster", nil, false, g); err == nil || !strings.Contains(err.Error(), "kit_builder") {
+		t.Fatalf("a ux_pack without kit_builder: %v", err)
+	}
+}
+
+func TestUXPackDockerfileLayersTheKitLikeMycel(t *testing.T) {
+	for _, want := range []string{"FROM ${KIT_BUILDER} AS kit", "COPY --from=ux_pack . /pack/",
+		"MYCEL_UX_PACK_DIR=/pack npm run build:kit", "FROM ${BASE}", "COPY --from=kit /workspace/web/uxpack-sdk/dist/ /shell/kit/"} {
+		if !strings.Contains(uxPackDockerfile, want) {
+			t.Fatalf("the layering Dockerfile lacks %q", want)
+		}
+	}
+}

@@ -131,6 +131,13 @@ type LocalBuild struct {
 	// differs from the pipeline's (e.g. local access-catalog pages), whose image the pinned one is not.
 	Always bool     `toml:"always"`
 	Watch  []string `toml:"watch"` // more directories whose uncommitted changes call for a rebuild
+	// UXPack layers a mycel cluster UX pack into one member's image (member → pack directory): after the build the kit
+	// is compiled from the pack with KitBuilder and replaces the image's /shell/kit/, as mycel's release does for a
+	// cluster's ux_pack. Such a member is built on every --build: its pinned image has no pack.
+	UXPack map[string]string `toml:"ux_pack"`
+	// KitBuilder is mycel's kit builder image for the members' app core release, e.g.
+	// ghcr.io/mycelpf/mycel_app_core_kit_builder:0.2.0-rc.31 (required with ux_pack).
+	KitBuilder string `toml:"kit_builder"`
 }
 
 // OverlayName is the overlay file name inside the infra dir.

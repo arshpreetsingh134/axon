@@ -672,6 +672,16 @@ SOURCE_REVISION = "{commit}"
 BUILD_LDFLAGS = "-X main.flag=1"
 ```
 
+A mycel app can also take its look from a cluster UX pack: give the recipe the kit builder image of the
+members' app core release and, per member, the pack directory. axon compiles the kit from the pack after
+the build and puts it in the image's `/shell/kit/`, as mycel's release does:
+
+```toml
+kit_builder = "ghcr.io/mycelpf/mycel_app_core_kit_builder:0.2.0-rc.31"
+[local_build.ux_pack]
+"shop.app.orders" = "theme"                           # built on every --build, with this pack's kit
+```
+
 ```bash
 axon up --build --dry-run                   # which members would be built, and why
 axon up --build                             # build what changed, deploy it, keep the pins for the rest

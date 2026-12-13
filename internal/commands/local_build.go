@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -24,6 +25,8 @@ type localBuild struct {
 	Args       map[string]string
 	ArgCmds    map[string]string // build arg → command whose output is its value (run in Dir)
 	Dir        string            // the cluster directory the arg commands run in
+	UXPack     string            // a mycel UX pack directory to compile into the image's /shell/kit/ ("" for none)
+	KitBuilder string            // mycel's kit builder image that compiles it
 }
 
 // gitRunner answers git questions about a checkout; tests replace it.
@@ -137,6 +140,8 @@ func planLocalBuilds(recipes []descriptor.LocalBuild, mats []official.Materializ
 			why = "--app"
 		case r.Always:
 			why = "the local recipe differs from the pipeline's ([[local_build]] always)"
+		case r.UXPack[t] != "":
+			why = "its UX pack is layered over the build ([[local_build]] ux_pack)"
 		default:
 			pin := pinned[mat.SourceMember]
 			if pin != "" && pin != head {
@@ -191,6 +196,12 @@ func planLocalBuilds(recipes []descriptor.LocalBuild, mats []official.Materializ
 				b.ArgCmds[k] = expand(v, vars)
 			}
 		}
+		if p := r.UXPack[t]; p != "" {
+			if strings.TrimSpace(r.KitBuilder) == "" {
+				return nil, nil, fmt.Errorf("[[local_build]]: %s has a ux_pack but the recipe names no kit_builder image", t)
+			}
+			b.UXPack, b.KitBuilder = absUnder(cluster, expand(p, vars)), expand(r.KitBuilder, vars)
+		}
 		b.Stage = expand(r.Target, vars)
 		if st, ok := r.TargetStages[t]; ok {
 			b.Stage = expand(st, vars)
@@ -238,6 +249,14 @@ func buildLocal(builds []localBuild, noCache bool) (map[string]string, error) {
 			failed = append(failed, b.Target)
 			continue
 		}
+		if b.UXPack != "" {
+			ui.Step("layering the UX pack %s into %s (kit builder %s)", b.UXPack, b.Target, b.KitBuilder)
+			if err := layerUXPack(repo+":build", b.UXPack, b.KitBuilder, noCache); err != nil {
+				ui.Warn("%s: the UX pack did not build, so it keeps its pinned image: %v", b.Target, err)
+				failed = append(failed, b.Target)
+				continue
+			}
+		}
 		id, err := sh.Output("docker", "image", "inspect", "--format", "{{.Id}}", repo+":build")
 		if err != nil {
 			return nil, fmt.Errorf("inspect the image of %s: %w", b.Target, err)
@@ -250,6 +269,40 @@ func buildLocal(builds []localBuild, noCache bool) (map[string]string, error) {
 		images[b.Target] = tag
 	}
 	return images, nil
+}
+
+// uxPackDockerfile compiles mycel's UI kit from a UX pack with the kit builder image and replaces the built image's
+// kit with it: the same steps as mycel's release layering of a cluster ux_pack (the builder's web workspace, the pack
+// at /pack, MYCEL_UX_PACK_DIR, npm run build:kit, its uxpack-sdk/dist as /shell/kit/).
+const uxPackDockerfile = `ARG KIT_BUILDER
+ARG BASE
+FROM ${KIT_BUILDER} AS kit
+COPY --from=ux_pack . /pack/
+RUN cd /workspace/web && rm -rf uxpack-sdk/dist && MYCEL_UX_PACK_DIR=/pack npm run build:kit
+FROM ${BASE}
+ARG KIT_BUILDER
+ARG UX_PACK
+COPY --from=kit /workspace/web/uxpack-sdk/dist/ /shell/kit/
+LABEL io.mycel.ux_pack.path="${UX_PACK}" io.mycel.ux_pack.kit_builder="${KIT_BUILDER}"
+`
+
+// layerUXPack rebuilds image (a local tag) with its kit compiled from the pack directory and tags the result as image.
+func layerUXPack(image, pack, builder string, noCache bool) error {
+	dir, err := os.MkdirTemp("", "axon-uxpack-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(uxPackDockerfile), 0o644); err != nil {
+		return err
+	}
+	args := []string{"build", "-f", filepath.Join(dir, "Dockerfile"), "-t", image, "--build-context", "ux_pack=" + pack,
+		"--build-arg", "KIT_BUILDER=" + builder, "--build-arg", "BASE=" + image, "--build-arg", "UX_PACK=" + filepath.Base(pack)}
+	if noCache {
+		args = append(args, "--no-cache")
+	}
+	_, err = sh.Run(sh.Cmd{Name: "docker", Args: append(args, dir), Env: []string{"DOCKER_BUILDKIT=1"}, Stream: true, Prefix: "  │ ", Timeout: 20 * time.Minute})
+	return err
 }
 
 // runArgCommands fills the build args a recipe computes with commands ([[local_build]] arg_commands).

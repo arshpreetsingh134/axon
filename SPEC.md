@@ -1206,6 +1206,11 @@ path once per HTTP method set. In the dev environment the deploy keeps the names
   directory), e.g. the access-catalog labels a manifest generates.
 - **`[[local_build]] always`**: the recipe's targets are built on every `--build`, even at their pin, for a local recipe
   that makes a different image from the pipeline's (e.g. one with local access-catalog pages).
+- **`[[local_build]] ux_pack` and `kit_builder`**: a mycel cluster UX pack for one member (member → pack directory) and
+  the kit builder image of the members' app core release. After the member's build the kit is compiled from the pack
+  (`MYCEL_UX_PACK_DIR=/pack npm run build:kit` in the builder) and replaces the image's `/shell/kit/`, as mycel's release
+  layers a cluster's `ux_pack`; the image is labelled `io.mycel.ux_pack.path` and `io.mycel.ux_pack.kit_builder`. Such a
+  member is built on every `--build`, since its pinned image has no pack.
 - **Hosted apps not in the switcher** (workspace, rating, quote, claims ...): a dev render registers them with the IAM and
   lists them as every member's delegation peers, so a screen can read from them on its user's behalf.
 - **`[forms_policy] people`**: Forms Policy grants for people, keyed by their verified email: `"<type>:<action>"` (every
