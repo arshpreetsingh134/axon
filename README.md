@@ -695,7 +695,8 @@ it has uncommitted changes under its source path or a `watch` directory. Content
 a checkout on `develop` holding the same change `main` merged is at its pin. A checkout whose content
 differs but is behind or beside its pin keeps the pinned image, so `--build` never deploys older code
 than the pipeline's; `--app` builds it anyway. Images are tagged `local/<member>:<12 hex of the image ID>`,
-so an unchanged build rolls nothing. `--module` doesn't apply: each member is one image.
+so an unchanged build rolls nothing. A member whose build fails keeps the local build it runs now (or its
+pin, if it runs none), never an older pin. `--module` doesn't apply: each member is one image.
 
 The dev profile (SPEC.md Appendix C.11) serves plain HTTP on the front door's port, uses the local
 Postgres container, and applies `environments/dev.overrides.toml` last, to workers too. A member that

@@ -255,3 +255,17 @@ func TestUXPackDockerfileLayersTheKitLikeMycel(t *testing.T) {
 		}
 	}
 }
+
+func TestAFailedBuildKeepsTheRunningLocalBuild(t *testing.T) {
+	running := map[string]string{"a": "local/a:old", "b": "local/b:old", "c": "local/c:old"}
+	// b was requested and failed: it keeps its running build, not its pin; c is outside --app; a was built
+	got, notes := keepRunningLocal(map[string]string{"a": "local/a:new"}, running, []string{"a", "b"}, map[string]bool{"b": true})
+	if got["a"] != "local/a:new" || got["b"] != "local/b:old" || got["c"] != "local/c:old" || len(notes) != 2 {
+		t.Fatalf("images %v notes %v", got, notes)
+	}
+	// without --app only the failed member keeps its running build; the others follow the plan (their pins)
+	got, _ = keepRunningLocal(nil, running, nil, map[string]bool{"b": true})
+	if len(got) != 1 || got["b"] != "local/b:old" {
+		t.Fatalf("images %v", got)
+	}
+}

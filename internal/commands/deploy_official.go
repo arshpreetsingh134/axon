@@ -83,6 +83,7 @@ func runPipelineDevDeploy(c *cli.Ctx, m *descriptor.Model, l *official.Layout, e
 	}
 
 	var local map[string]string
+	failedBuild := map[string]bool{} // members whose local build was attempted and failed
 	if c.Bool("build") {
 		lock, err := l.Lock()
 		if err != nil {
@@ -121,20 +122,22 @@ func runPipelineDevDeploy(c *cli.Ctx, m *descriptor.Model, l *official.Layout, e
 			if local, err = buildLocal(builds, c.Bool("rebuild")); err != nil {
 				return err
 			}
+			for _, b := range builds {
+				if _, ok := local[b.Target]; !ok {
+					failedBuild[b.Target] = true
+				}
+			}
 		}
 	}
 
-	// --app limits the rollout too: every other member keeps the local build it runs now (a scoped build must not
-	// put the rest of the namespace back on its pins).
-	if apps := c.Strings("app"); len(apps) > 0 {
-		if local == nil {
-			local = map[string]string{}
-		}
-		for member, img := range localImagesByMember(liveLocalImages(ctx, e.Namespace), layoutMembers(l)) {
-			if _, built := local[member]; !built && !contains(apps, member) {
-				local[member] = img
-				ui.Sub("%s keeps its running local build %s (--app)", member, img)
-			}
+	// A member keeps the local build it runs now when its own build failed (a failed build must not put it back on an
+	// older pin), and, with --app, when it is not one of the apps (a scoped build must not put the rest of the namespace
+	// back on its pins).
+	if apps := c.Strings("app"); len(apps) > 0 || len(failedBuild) > 0 {
+		kept, notes := keepRunningLocal(local, localImagesByMember(liveLocalImages(ctx, e.Namespace), layoutMembers(l)), apps, failedBuild)
+		local = kept
+		for _, n := range notes {
+			ui.Sub("%s", n)
 		}
 	}
 
@@ -527,6 +530,30 @@ func layoutMembers(l *official.Layout) []string {
 
 // localImagesByMember turns Deployment name → local image into member → image: a local build is tagged
 // local/<k8s name of its member>:<id> (local_build.go), so the tag, not the Deployment, names the member.
+// keepRunningLocal adds to the built images (member → image) the running local build of each member that keeps it: one
+// whose build failed, and, with apps (--app), one that is not among them. It returns the images and a note per member.
+func keepRunningLocal(built, running map[string]string, apps []string, failed map[string]bool) (map[string]string, []string) {
+	out := map[string]string{}
+	for k, v := range built {
+		out[k] = v
+	}
+	var notes []string
+	for _, member := range sortedKeys(running) {
+		if _, ok := out[member]; ok {
+			continue
+		}
+		switch {
+		case failed[member]:
+			out[member] = running[member]
+			notes = append(notes, fmt.Sprintf("%s did not build, so it keeps its running local build %s", member, running[member]))
+		case len(apps) > 0 && !contains(apps, member):
+			out[member] = running[member]
+			notes = append(notes, fmt.Sprintf("%s keeps its running local build %s (--app)", member, running[member]))
+		}
+	}
+	return out, notes
+}
+
 func localImagesByMember(byDeployment map[string]string, members []string) map[string]string {
 	byK8s := map[string]string{}
 	for _, m := range members {
