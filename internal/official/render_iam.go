@@ -136,6 +136,30 @@ func catalogFor(token string) iamCatalog {
 	return iamCatalog{Roles: []string{"access", "admin"}, Teams: []iamTeam{{"access", []string{"access"}}, {"administrators", []string{"admin"}}}}
 }
 
+// declaredTeams is the teams of an app whose image declares its catalog: the label's own teams, or, when it declares none,
+// only those default teams whose roles the label declares. A team naming a role the app does not declare makes the IAM
+// refuse the whole seed (no team or demo person is created), as a worker-only catalog with the default teams did.
+func declaredTeams(label, defaults []iamTeam, roles []string) []iamTeam {
+	if len(label) > 0 {
+		return label
+	}
+	have := map[string]bool{}
+	for _, r := range roles {
+		have[r] = true
+	}
+	kept := []iamTeam{}
+	for _, t := range defaults {
+		ok := true
+		for _, r := range t.Roles {
+			ok = ok && have[r]
+		}
+		if ok {
+			kept = append(kept, t)
+		}
+	}
+	return kept
+}
+
 // CatalogVersion is the version the reference tool publishes for a platform module's access catalog (SPEC.md Appendix C.10): "r" + the first 12 hex digits of the SHA-256 of the compact JSON of the sorted roles, or, when
 // the catalog declares role permissions or pages, of {"roles": sorted roles, "role_permissions": each role's permissions
 // sorted (keys in order), "pages": the pages as declared}. Teams are never part of it.
@@ -288,9 +312,7 @@ func RenderIAMConfig(in *RenderInput, people []DemoPerson, realm, client string,
 		c := catalogFor(tok)
 		if ic, ok := in.Catalogs[s.App]; ok {
 			c.Roles, c.RolePermissions, c.Pages = ic.Roles, ic.RolePermissions, ic.Pages
-			if len(ic.Teams) > 0 {
-				c.Teams = ic.Teams
-			}
+			c.Teams = declaredTeams(ic.Teams, c.Teams, ic.Roles)
 		}
 		for _, t := range c.Teams { // an app left as it is still declares its teams
 			declared[s.App+"."+t.Name] = true
