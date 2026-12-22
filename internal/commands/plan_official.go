@@ -209,6 +209,18 @@ func renderOfficial(m *descriptor.Model, l *official.Layout, e *envcfg.Env, env,
 			tables[t] = rec.Table(t)
 		}
 	}
+	// Apps left out of this environment: [deploy].skip (axon.toml) and exclude_apps (environments/<env>.toml). Neither is rendered or
+	// registered in the IAM configuration (a left-out app still registered there claims its permissions, and an IAM refuses two apps
+	// declaring the same permission). Their live objects are left as they are.
+	if in.Exclude == nil {
+		in.Exclude = map[string]string{}
+	}
+	for _, name := range m.Skipped {
+		in.Exclude[name] = "left out by [deploy].skip"
+	}
+	for _, name := range e.ExcludeApps {
+		in.Exclude[name] = "excluded by environments/" + env + ".toml"
+	}
 	if !offline {
 		ip, err := sh.Output("kubectl", "--context", ctx, "-n", e.Namespace, "get", "service", traefikSvc, "-o", "jsonpath={.spec.clusterIP}")
 		if err != nil {
