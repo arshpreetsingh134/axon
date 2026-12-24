@@ -519,11 +519,17 @@ GitHub CLI for the account that owns the repository, so a machine signed in to b
 uses the right one without switching. Only then does it fall back to the CLI's active account.
 
 ### Lifecycle hooks
-Run your own scripts at `pre_generate`, `pre_build`, `post_build`, `post_fabric`,
+Run your own scripts at `pre_generate`, `pre_build`, `post_build`, `post_fabric`, `post_apply`,
 `post_deploy`, `pre_down` and `post_down`. Typical uses are linking sources before a build,
-seeding data, or running smoke tests after a deploy. Hooks receive `AXON_CLUSTER`,
+seeding data, or running smoke tests after a deploy. `post_apply` (Kubernetes only) runs once the
+apps' objects are applied and before the deploy waits for them: use it for what an app needs before it
+can become ready, such as a database schema another tool owns. Hooks receive `AXON_CLUSTER`,
 `AXON_ENV`, `AXON_TARGET`, `AXON_NAMESPACE`, `AXON_KUBE_CONTEXT`, `AXON_DOMAIN` and
 `AXON_HTTP_PORT`, and their output is streamed live.
+
+If your hooks need a newer Python than the machine's own, set `python = "3.11"` under `[hooks]`. Their
+`python3` is then the first interpreter of that version or newer found on `PATH` (also as `python3.12`)
+or by `uv`; when there is none, the deploy stops and says so before it runs a hook.
 
 ### Testing and diagnosis
 - **Journeys:** declarative HTTP tests (`journeys/*.toml`), with JSON subset matching,
@@ -648,8 +654,11 @@ axon up                           # deploy
 `axon up` (or `axon env deploy dev`) renders the objects with the dev profile and applies only the
 ones the plan creates or changes, keeping each object's last-applied configuration. Before applying,
 it pulls any image your local image store lacks, using your own `docker login`, because a dev cluster
-has no image pull secret. It then waits for every rolled-out Deployment and runs the cluster's
-`post_deploy` hooks.
+has no image pull secret. It then runs the `post_apply` hooks, waits for every rolled-out Deployment and
+runs the cluster's `post_deploy` hooks.
+
+The front door reads the apps' Ingresses. If axon laid a Traefik that does not yet, as on a new namespace,
+the deploy adds the Ingress provider and the read access it needs.
 
 To run your own code there, without waiting for the pipeline to build and pin it, add
 `[[local_build]]` recipes to the cluster's `axon.toml` and pass `--build`. A recipe names the
@@ -750,6 +759,9 @@ temporal = "temporal:7233"
 [deploy]
 env    = "dev"
 target = "docker"                     # or "k8s"
+
+[deploy.memory]                       # Kubernetes memory limits, by app, in place of the default
+"acme.worker" = "1Gi"
 
 [hooks]
 post_deploy = ["./scripts/seed-demo-data.sh"]

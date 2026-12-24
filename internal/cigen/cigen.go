@@ -572,7 +572,7 @@ func (g *gctx) warnings(res *Result) {
 			}
 		}
 	}
-	if len(m.C.Hooks.PreBuild)+len(m.C.Hooks.PostDeploy)+len(m.C.Hooks.PostFabric) > 0 && boolOr(g.cfg.Hooks, true) {
+	if len(m.C.Hooks.PreBuild)+len(m.C.Hooks.PostDeploy)+len(m.C.Hooks.PostFabric)+len(m.C.Hooks.PostApply) > 0 && boolOr(g.cfg.Hooks, true) {
 		res.Warnings = append(res.Warnings, "lifecycle hooks run in CI too; set [ci] hooks = false if they need things only your machine has")
 	}
 }

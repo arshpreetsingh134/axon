@@ -274,6 +274,9 @@ func (s *Session) upK8sPhases(fabricOnly bool) error {
 	if err := s.apply(apps, "apps"); err != nil {
 		return err
 	}
+	if err := s.runHooks("post_apply"); err != nil {
+		return err
+	}
 	adeps, _ := gen.WorkloadNames(apps)
 	if err := s.waitRollouts(adeps, nil, !s.O.KeepOnFailure); err != nil {
 		return err

@@ -305,6 +305,13 @@ func RunStage(m *descriptor.Model, v HookVars, stage string, dry bool) error {
 		"AXON_ROOT=" + m.Root, "AXON_INFRA_DIR=" + m.Infra, "AXON_KUBE_CONTEXT=" + v.KubeContext,
 		"AXON_STAGE=" + stage,
 	}
+	if !dry {
+		path, err := hookPath(m.C.Hooks.Python)
+		if err != nil {
+			return fmt.Errorf("%s hooks: %w", stage, err)
+		}
+		env = append(env, path...)
+	}
 	for _, k := range sortedKeys(v.Extra) {
 		env = append(env, k+"="+v.Extra[k])
 	}

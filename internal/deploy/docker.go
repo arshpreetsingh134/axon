@@ -161,6 +161,9 @@ func (s *Session) upDocker() error {
 	if err := s.runHooks("post_fabric"); err != nil {
 		return err
 	}
+	if n := len(s.M.C.Hooks.PostApply); n > 0 && !s.O.NoHooks {
+		ui.Note("%d post_apply hook(s) left out: Docker Compose starts an app and waits for it in one step, so they run on Kubernetes only", n)
+	}
 	ui.Step("apps up (%d)", len(s.M.Apps))
 	var mu sync.Mutex
 	var failed []string

@@ -82,6 +82,11 @@ func runPipelineDevDeploy(c *cli.Ctx, m *descriptor.Model, l *official.Layout, e
 		}
 	}
 
+	// The front door serves the apps' Ingresses (SPEC.md Appendix C.11): the Traefik a bootstrap lays does not until told to.
+	if err := ensureFrontDoor(ctx, e.Namespace, or(e.IngressClass, "traefik"), dry); err != nil {
+		return err
+	}
+
 	var local map[string]string
 	failedBuild := map[string]bool{} // members whose local build was attempted and failed
 	if c.Bool("build") {
@@ -263,7 +268,18 @@ func runPipelineDevDeploy(c *cli.Ctx, m *descriptor.Model, l *official.Layout, e
 			ui.Sub("would register workflow client %s in %s and grant it workflow.call on %d site(s)", id.ClientID, r.iamOrigin, len(id.Sites))
 		}
 		ui.OK("dry run: the API server accepted %d object(s); nothing was changed", len(apply))
+		if err := deploy.RunStage(m, hookVars, "post_apply", true); err != nil {
+			return err
+		}
 		return deploy.RunStage(m, hookVars, "post_deploy", true)
+	}
+
+	// What an app needs before it can become ready (a schema another tool owns, a restricted login): after the objects exist, before
+	// the deploy waits for them, since a post_deploy hook would come too late.
+	if !c.Bool("no-hooks") {
+		if err := deploy.RunStage(m, hookVars, "post_apply", false); err != nil {
+			return err
+		}
 	}
 
 	var rolled []string

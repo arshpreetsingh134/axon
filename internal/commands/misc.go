@@ -90,10 +90,10 @@ func runClusterExplain(c *cli.Ctx) error {
 	b.WriteString("2. Build what changed: module UIs (npm), Go module servers (cross-compiled on the host), core images FROM `core_image`, worker images. Unchanged inputs are skipped; images are tagged by content hash.\n")
 	b.WriteString("3. Generate the fabric and per-app stacks; bring the fabric up and wait until healthy.\n")
 	b.WriteString("4. Ensure every logical database, provision Keycloak, run `post_fabric` hooks.\n")
-	b.WriteString("5. Roll out every app (in parallel), wait for health, seed IAM, run `post_deploy` hooks, probe every front door.\n")
-	if hooks := cl.Hooks; len(hooks.PreBuild)+len(hooks.PostDeploy)+len(hooks.PostFabric)+len(hooks.PreGenerate) > 0 {
+	b.WriteString("5. Roll out every app (in parallel), run `post_apply` hooks (Kubernetes), wait for health, seed IAM, run `post_deploy` hooks, probe every front door.\n")
+	if hooks := cl.Hooks; len(hooks.PreBuild)+len(hooks.PostDeploy)+len(hooks.PostFabric)+len(hooks.PostApply)+len(hooks.PreGenerate) > 0 {
 		b.WriteString("\n## Hooks\n\n")
-		for _, st := range []string{"pre_generate", "pre_build", "post_build", "post_fabric", "post_deploy", "pre_down", "post_down"} {
+		for _, st := range []string{"pre_generate", "pre_build", "post_build", "post_fabric", "post_apply", "post_deploy", "pre_down", "post_down"} {
 			for _, h := range hooks.Stage(st) {
 				fmt.Fprintf(&b, "- `%s`: `%s`\n", st, h)
 			}
