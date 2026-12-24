@@ -274,6 +274,16 @@ func mergeDeploy(d *DeployDefaults, o DeployDefaults) {
 	if o.Postgres != "" {
 		d.Postgres = o.Postgres
 	}
+	if len(o.Memory) > 0 {
+		merged := map[string]string{}
+		for k, v := range d.Memory {
+			merged[k] = v
+		}
+		for k, v := range o.Memory {
+			merged[k] = v
+		}
+		d.Memory = merged
+	}
 }
 
 func mergeCI(d *CIConfig, o CIConfig) {

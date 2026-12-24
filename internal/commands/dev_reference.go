@@ -65,7 +65,14 @@ func ensureFirstAdministrator(m *descriptor.Model, l *official.Layout, desc *off
 	if admins > 0 {
 		return false, nil
 	}
-	if img := iamImage(m, l, desc); iamBootsFirstAdmin(img) {
+	img := iamImage(m, l, desc)
+	if img == "" {
+		// nothing in the repository pins the IAM: the deploy runs a release's image, whose digest names no version. settleIAM
+		// waits for the administrator it makes at boot, and falls back to the reference tool when it makes none.
+		ui.Note("the cluster IAM has no administrator yet (%s), and no pin names its version: the deploy checks for one after the rollout", or(state, "new"))
+		return false, nil
+	}
+	if iamBootsFirstAdmin(img) {
 		// this IAM makes its configured first administrator at boot (C.20): settleIAM checks it after the rollout
 		ui.Note("the cluster IAM has no administrator yet (%s): %s makes admin@%s.com one at boot", or(state, "new"), img, m.C.Name)
 		return false, nil

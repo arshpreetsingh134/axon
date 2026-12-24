@@ -409,7 +409,7 @@ func (s *Session) rollDocker(services map[string][]string) error {
 // reportSkipped says what a module deploy left out, so a stale step is never a surprise.
 func (s *Session) reportSkipped() {
 	steps := []string{"fabric", "databases", "Keycloak", "IAM seed"}
-	for _, stage := range []string{"post_fabric", "post_deploy"} {
+	for _, stage := range []string{"post_fabric", "post_apply", "post_deploy"} {
 		if n := len(s.M.C.Hooks.Stage(stage)); n > 0 && !s.O.NoHooks {
 			steps = append(steps, fmt.Sprintf("%d %s hook(s)", n, stage))
 		}

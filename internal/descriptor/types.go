@@ -178,21 +178,32 @@ type Hooks struct {
 	PreBuild    []string `toml:"pre_build"`
 	PostBuild   []string `toml:"post_build"`
 	PostFabric  []string `toml:"post_fabric"`
-	PostDeploy  []string `toml:"post_deploy"`
-	PreDown     []string `toml:"pre_down"`
-	PostDown    []string `toml:"post_down"`
+	// PostApply runs once the apps' objects are applied, before the deploy waits for them (Kubernetes only): for what an app
+	// needs before it can become ready, such as a database schema another tool owns.
+	PostApply  []string `toml:"post_apply"`
+	PostDeploy []string `toml:"post_deploy"`
+	PreDown    []string `toml:"pre_down"`
+	PostDown   []string `toml:"post_down"`
+	// Python is the lowest Python version the hooks' python3 may be, e.g. "3.11" (empty: whatever python3 is on PATH).
+	Python string `toml:"python"`
 }
 
-// Merge appends other's hooks after h's.
+// Merge appends other's hooks after h's; other's Python wins when set.
 func (h Hooks) Merge(o Hooks) Hooks {
+	python := h.Python
+	if o.Python != "" {
+		python = o.Python
+	}
 	return Hooks{
 		PreGenerate: append(append([]string{}, h.PreGenerate...), o.PreGenerate...),
 		PreBuild:    append(append([]string{}, h.PreBuild...), o.PreBuild...),
 		PostBuild:   append(append([]string{}, h.PostBuild...), o.PostBuild...),
 		PostFabric:  append(append([]string{}, h.PostFabric...), o.PostFabric...),
+		PostApply:   append(append([]string{}, h.PostApply...), o.PostApply...),
 		PostDeploy:  append(append([]string{}, h.PostDeploy...), o.PostDeploy...),
 		PreDown:     append(append([]string{}, h.PreDown...), o.PreDown...),
 		PostDown:    append(append([]string{}, h.PostDown...), o.PostDown...),
+		Python:      python,
 	}
 }
 
@@ -207,6 +218,8 @@ func (h Hooks) Stage(name string) []string {
 		return h.PostBuild
 	case "post_fabric":
 		return h.PostFabric
+	case "post_apply":
+		return h.PostApply
 	case "post_deploy":
 		return h.PostDeploy
 	case "pre_down":
@@ -234,6 +247,8 @@ type DeployDefaults struct {
 	// Postgres is the default k8s Postgres mode (in-cluster | docker | external:<h>:<p>)
 	// when the env file does not set one.
 	Postgres string `toml:"postgres"`
+	// Memory is the memory limit of an app's container on Kubernetes, by app name (e.g. "1Gi"), in place of the default.
+	Memory map[string]string `toml:"memory"`
 }
 
 // CIConfig is [ci] (axon extension): how `axon ci init` generates the pipeline.

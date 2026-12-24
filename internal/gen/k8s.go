@@ -113,8 +113,9 @@ var appSecurity = y.New(
 	"seccompProfile", y.New("type", "RuntimeDefault"),
 )
 
-func appResources() *y.M {
-	return y.New("limits", y.New("memory", "512Mi"), "requests", y.New("cpu", "10m", "memory", "32Mi"))
+// appResources are an app container's resources: 512Mi unless [deploy.memory] names the app.
+func (in *Input) appResources(app string) *y.M {
+	return y.New("limits", y.New("memory", or(in.M.C.Deploy.Memory[app], "512Mi")), "requests", y.New("cpu", "10m", "memory", "32Mi"))
 }
 
 // hostAliases maps every front-door host to Traefik so in-cluster callers reach
@@ -329,7 +330,7 @@ func K8sWorkloads(in *Input, k *K8s) []any {
 					ports = append(ports, y.New("containerPort", 7380, "name", "register"))
 				}
 				ctr := y.New("name", name, "image", img, "imagePullPolicy", pull, "env", env, "ports", ports,
-					"resources", appResources(), "securityContext", appSecurity, "volumeMounts", tmpMount,
+					"resources", in.appResources(d.Name), "securityContext", appSecurity, "volumeMounts", tmpMount,
 					"startupProbe", y.New("tcpSocket", y.New("port", 7373), "periodSeconds", 3, "failureThreshold", 40),
 					"readinessProbe", y.New("tcpSocket", y.New("port", 7373), "periodSeconds", 5, "failureThreshold", 2),
 					"livenessProbe", y.New("tcpSocket", y.New("port", 7373), "periodSeconds", 30, "failureThreshold", 6),
@@ -342,7 +343,7 @@ func K8sWorkloads(in *Input, k *K8s) []any {
 			env, h := in.k8sEnv(in.CoreEnv(a), k)
 			ctr := y.New("name", "core", "image", in.Image(descriptor.ServiceImage(c.Name, d.Name, "core")), "imagePullPolicy", pull,
 				"env", env, "ports", y.L(y.New("containerPort", 9080, "name", "http")),
-				"resources", appResources(), "securityContext", appSecurity, "volumeMounts", coreMounts,
+				"resources", in.appResources(d.Name), "securityContext", appSecurity, "volumeMounts", coreMounts,
 				"startupProbe", y.New("httpGet", y.New("path", "/healthz", "port", 9080), "periodSeconds", 3, "failureThreshold", 40),
 				"readinessProbe", y.New("httpGet", y.New("path", "/healthz", "port", 9080), "periodSeconds", 5, "failureThreshold", 2),
 				"lifecycle", y.New("preStop", y.New("exec", y.New("command", y.L("sleep", "3")))),
@@ -360,7 +361,7 @@ func K8sWorkloads(in *Input, k *K8s) []any {
 		}
 		env, h := in.k8sEnv(in.WorkerEnv(a), k)
 		ctr := y.New("name", name, "image", img, "imagePullPolicy", pull, "env", env,
-			"resources", appResources(), "securityContext", appSecurity, "volumeMounts", tmpMount)
+			"resources", in.appResources(d.Name), "securityContext", appSecurity, "volumeMounts", tmpMount)
 		if d.Image != "" || RouteHost(c, d) != "" {
 			port := d.Port
 			if port == 0 {
@@ -383,7 +384,7 @@ func K8sWorkloads(in *Input, k *K8s) []any {
 			}
 			name := descriptor.CoreName(productApp(n, p))
 			ctr := y.New("name", "core", "image", in.subst(p.Image), "imagePullPolicy", pull,
-				"ports", y.L(y.New("containerPort", 9080)), "resources", appResources())
+				"ports", y.L(y.New("containerPort", 9080)), "resources", in.appResources(productApp(n, p)))
 			docs = append(docs, deployment(in, name, "product", 1, podSpec(workloadSA, false, y.L(ctr), extra), nil))
 		}
 	}

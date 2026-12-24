@@ -267,6 +267,12 @@ func renderOfficial(m *descriptor.Model, l *official.Layout, e *envcfg.Env, env,
 	objs, shadow, skipped := official.RenderAppCore(in)
 	workers, wskipped := official.RenderWorkers(in)
 	objs, skipped = append(objs, workers...), append(skipped, wskipped...)
+	if dev { // [deploy.memory] (axon.toml) is the developer's; an official environment runs what its pipeline renders
+		if err := m.C.MemoryError(); err != nil {
+			return nil, err
+		}
+		official.SetMemory(objs, m.C.Deploy.Memory)
+	}
 	if !dev {
 		fabric, fskipped := official.RenderFabric(in, official.LoadFabricVars(m.Dir, env, tables))
 		objs, skipped = append(objs, fabric...), append(skipped, fskipped...)

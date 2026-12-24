@@ -32,6 +32,9 @@ func ValidateCluster(m *Model) []Problem {
 	if c.Fabric.Traefik == nil {
 		add("CONFORMANCE_TRAEFIK_MISSING", "risk", "fabric", "[fabric.traefik] is missing; apps have no front door", "add [fabric.traefik] http = <port>")
 	}
+	if err := c.MemoryError(); err != nil {
+		add("CONFORMANCE_DEPLOY_MEMORY", "blocking", "deploy", err.Error(), "name an [[app]] and a size such as \"1Gi\"")
+	}
 	seenName, seenHost, seenTok := map[string]bool{}, map[string]string{}, map[string]string{}
 	for _, a := range c.Apps {
 		subj := "app " + a.Name

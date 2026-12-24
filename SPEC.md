@@ -975,12 +975,19 @@ by `axon up` from the same pins. It renders with the official rules, with these 
   `axon down` or a deleted namespace), the deploy lays it first with the classic deploy's fabric
   phase (namespace, Secrets, Postgres and the databases, the fabric's Services and workloads,
   Keycloak's provisioning and the `post_fabric` hooks; no apps, no IAM seed), then renders the apps.
+- That fabric's Traefik has static file routes only, so before the apps are deployed the deploy gives a Traefik axon laid
+  (label `app.kubernetes.io/managed-by: axon`) without one the Kubernetes Ingress provider, limited to the environment's
+  Ingress class and namespace, and a `traefik` ServiceAccount with read access: a Role for Ingresses, Services, endpoints
+  and Secrets, and a ClusterRole `traefik-<namespace>` for IngressClasses and nodes, which the provider lists cluster-wide.
+  The IngressClass is created when the cluster has none. Any other Traefik is left alone.
+- `[deploy.memory]` `"<app>" = "1Gi"` sets the memory limit of an app's or worker's container in place of the rendered one
+  (dev only; the classic Kubernetes deploy reads it too). An unknown app or a malformed size stops the render.
 - `environments/dev.overrides.toml` `[app_env.<app>]` values are applied last, for apps and workers.
 - The deploy creates every member's proof-key secret it lacks (C.16). Only a plan, which changes
   nothing, still leaves a member without one as it is, along with the members of its project.
 
 The deploy applies only created or changed objects (client-side apply, so the last-applied
-annotation stays the plan's oracle), waits for each rolled-out Deployment, and scales to 0 an
+annotation stays the plan's oracle), runs the `post_apply` hooks, waits for each rolled-out Deployment, and scales to 0 an
 unrendered `<name>` Deployment once its rendered `<name>-worker` is ready.
 
 Before anything rolls out, every key the rendered workloads read from Secret `mycel-app-env` (a `secretKeyRef`
@@ -1167,7 +1174,8 @@ It then checks that the account has an administrator (a failure of the reference
 deploy redeploys everything), and makes `helix` reach the local Helix again (C.17). Every later deploy finds the administrator and
 skips this. The reference tool must be on `PATH` for an IAM older than `mycel_app_iam` 0.2.0-rc.31; from rc.31 on, the IAM
 makes the person its configuration names (`MYCEL_IAM_FIRST_ADMIN_EMAIL` and `_SUBJECT`) administrator at boot, and the reference
-tool is used only when that has not happened two minutes after the IAM's rollout (C.20).
+tool is used only when that has not happened two minutes after the IAM's rollout (C.20). An IAM that no pin names (its image
+comes from a release record, by digest, so its version is unknown) is treated the same way.
 
 A licensed product (`[product.*]`, such as the cluster console) that is not ready after 2 minutes is reported and the deploy goes
 on: it runs only with its license.
